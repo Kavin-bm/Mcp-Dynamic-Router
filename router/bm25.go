@@ -9,7 +9,13 @@ import (
 
 // A word may contain '.' and '-' (main.go, v1.2, text-to-speech) but not end in
 // one, so "calendar." at the end of a sentence is the same word as "calendar".
-var tokenPattern = regexp.MustCompile(`[\p{L}\p{N}](?:[\p{L}\p{N}_+.-]*[\p{L}\p{N}_+])?`)
+// \p{M} are the vowel signs and accents that Hindi, Tamil and many other
+// scripts write as separate characters; without them every word falls apart.
+var tokenPattern = regexp.MustCompile(`[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}_+.-]*[\p{L}\p{M}\p{N}_+])?`)
+
+// Invisible joiners only change how letters are drawn, and not every keyboard
+// writes them.
+var joiners = strings.NewReplacer("\u200c", "", "\u200d", "")
 
 // Standard general English stop words plus router boilerplate ("please",
 // "tool", "use", "want") and apostrophe contraction suffixes ("d", "ll", "m",
@@ -19,7 +25,7 @@ var stopWords = map[string]struct{}{
 	"a": {}, "about": {}, "above": {}, "after": {}, "again": {}, "against": {},
 	"all": {}, "already": {}, "also": {}, "although": {}, "am": {}, "an": {}, "and": {}, "any": {}, "anyway": {}, "are": {}, "as": {}, "at": {},
 	"be": {}, "because": {}, "been": {}, "before": {}, "being": {}, "below": {}, "between": {}, "both": {}, "but": {}, "by": {},
-	"can": {}, "could": {}, "d": {}, "did": {}, "do": {}, "does": {}, "doing": {}, "down": {}, "during": {},
+	"can": {}, "could": {}, "d": {}, "did": {}, "do": {}, "does": {}, "doing": {}, "during": {},
 	"each": {}, "else": {}, "even": {}, "ever": {}, "every": {}, "few": {}, "for": {}, "from": {}, "further": {},
 	"had": {}, "has": {}, "have": {}, "having": {}, "he": {}, "her": {}, "here": {}, "hers": {}, "herself": {}, "him": {}, "himself": {}, "his": {}, "how": {}, "however": {},
 	"i": {}, "if": {}, "in": {}, "into": {}, "is": {}, "it": {}, "its": {}, "itself": {},
@@ -27,13 +33,13 @@ var stopWords = map[string]struct{}{
 	"next": {}, "no": {}, "nor": {}, "not": {}, "now": {}, "of": {}, "on": {}, "once": {}, "only": {}, "or": {}, "other": {}, "our": {}, "ours": {}, "ourselves": {}, "out": {}, "over": {}, "own": {},
 	"please": {}, "re": {}, "really": {}, "s": {}, "same": {}, "she": {}, "should": {}, "so": {}, "some": {}, "still": {}, "such": {},
 	"t": {}, "than": {}, "that": {}, "the": {}, "their": {}, "theirs": {}, "them": {}, "themselves": {}, "then": {}, "there": {}, "these": {}, "they": {}, "this": {}, "those": {}, "though": {}, "through": {}, "to": {}, "too": {}, "tool": {},
-	"under": {}, "until": {}, "up": {}, "use": {}, "ve": {}, "very": {},
+	"under": {}, "until": {}, "use": {}, "ve": {}, "very": {},
 	"want": {}, "was": {}, "we": {}, "were": {}, "what": {}, "whatever": {}, "when": {}, "where": {}, "whether": {}, "which": {}, "while": {}, "who": {}, "whom": {}, "why": {}, "will": {}, "with": {}, "would": {},
 	"yet": {}, "you": {}, "your": {}, "yours": {}, "yourself": {}, "yourselves": {},
 }
 
 func tokenize(text string) []string {
-	words := tokenPattern.FindAllString(strings.ToLower(text), -1)
+	words := tokenPattern.FindAllString(joiners.Replace(strings.ToLower(text)), -1)
 	result := words[:0]
 	for _, word := range words {
 		if _, ignored := stopWords[word]; !ignored {

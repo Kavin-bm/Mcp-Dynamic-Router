@@ -3,11 +3,14 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,7 +40,13 @@ type routeCacheEntry struct {
 	expiresAt time.Time
 }
 
-const defaultEmbedRetryInterval = 30 * time.Second
+const (
+	defaultEmbedRetryInterval = 30 * time.Second
+	embedRetryTimeout         = 30 * time.Second
+	// Longer texts are not a list of requests, and looking for one in them
+	// takes time that grows with the square of the length.
+	maxSplitBytes = 2000
+)
 
 // Router is safe for concurrent Route calls. Refresh creates a new immutable
 // index and swaps it in only after compilation succeeds.
@@ -61,6 +70,9 @@ type Router struct {
 	retryWait     sync.WaitGroup
 }
 
+// New returns a Router without an index; call Refresh to build it. With an
+// embedder, call Close when done: after an outage a goroutine keeps trying the
+// embedder until it answers or the Router is closed.
 func New(registry *Registry, embedder Embedder, cfg Config, options ...Option) *Router {
 	defaults := DefaultConfig()
 	if cfg.MaxDomainTools <= 0 {
@@ -210,7 +222,6 @@ func (r *Router) Refresh(ctx context.Context) error {
 
 		if r.embedder != nil && (len(index.toolDocuments) == 0 || index.toolVectors != nil) {
 			r.pruneEmbeddingCache(index)
-			r.cancelRetryLoop()
 		} else if r.embedder != nil && len(index.toolDocuments) > 0 && index.toolVectors == nil {
 			r.ensureRetryLoop()
 		}
@@ -225,59 +236,60 @@ func (r *Router) needsEmbeddingRetry() bool {
 	return r.embedder != nil && r.index != nil && len(r.index.toolDocuments) > 0 && r.index.toolVectors == nil
 }
 
-func (r *Router) cancelRetryLoop() {
+// keepRetrying ends the retry loop once the index has vectors. It decides under
+// retryMu, so an outage that starts at the same moment either keeps this loop
+// going or starts a new one in ensureRetryLoop.
+func (r *Router) keepRetrying() bool {
 	r.retryMu.Lock()
-	cancel := r.retryCancel
-	r.retryMu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer r.retryMu.Unlock()
+	if r.needsEmbeddingRetry() {
+		return true
 	}
+	r.retryRunning = false
+	r.retryCancel()
+	return false
 }
 
 func (r *Router) ensureRetryLoop() {
 	r.retryMu.Lock()
+	defer r.retryMu.Unlock()
 	if r.retryClosed || r.retryRunning {
-		r.retryMu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.retryRunning = true
 	r.retryCancel = cancel
-	interval := r.retryInterval
-	if interval <= 0 {
-		interval = defaultEmbedRetryInterval
-	}
 	r.retryWait.Add(1)
-	r.retryMu.Unlock()
+	go r.retryEmbeddings(ctx)
+}
 
-	go func() {
-		defer r.retryWait.Done()
-		defer func() {
-			r.retryMu.Lock()
-			r.retryRunning = false
-			r.retryCancel = nil
-			r.retryMu.Unlock()
-			cancel()
-		}()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if !r.needsEmbeddingRetry() {
-					return
-				}
-				attemptCtx, attemptCancel := context.WithTimeout(ctx, 10*time.Second)
-				_ = r.Refresh(attemptCtx)
-				attemptCancel()
-				if !r.needsEmbeddingRetry() {
-					return
-				}
-			}
+func (r *Router) retryEmbeddings(ctx context.Context) {
+	defer r.retryWait.Done()
+	ticker := time.NewTicker(r.retryInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
-	}()
+		if !r.keepRetrying() {
+			return
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, embedRetryTimeout)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = r.Refresh(attemptCtx)
+		}()
+		// Refresh can join one that was started with another context, and Close
+		// must not wait for that.
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		cancel()
+	}
 }
 
 func (r *Router) populateEmbeddings(ctx context.Context, index *compiledIndex) error {
@@ -429,11 +441,13 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 	if index == nil {
 		return RouteResult{}, fmt.Errorf("router index is not built; call Refresh first")
 	}
-	query := strings.TrimSpace(request.Utterance)
+	// The utterance alone decides which tools may run. Context only helps to
+	// choose between them, see withContext.
+	queries := []string{strings.TrimSpace(request.Utterance)}
 	if r.cfg.IncludeContext && strings.TrimSpace(request.Context) != "" {
-		query += " context " + request.Context
+		queries = append(queries, queries[0]+" context "+request.Context)
 	}
-	if query == "" {
+	if queries[0] == "" {
 		result := RouteResult{Decision: DecisionNoTool, Reason: "empty utterance"}
 		r.finishDecide(ctx, result)
 		return result, nil
@@ -441,7 +455,7 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 
 	// Try BM25 Fast-Path on absolute [0, 1] query-coverage scores.
 	if r.cfg.BM25FastPath > 0 {
-		toolLexicalScores := index.toolLexical.scores(query)
+		toolLexicalScores := index.toolLexical.scores(queries[0])
 		bestIdx, bestScore, secondScore := topTwoScores(toolLexicalScores)
 		margin := bestScore - secondScore
 		if bestIdx == -1 {
@@ -496,12 +510,12 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 
 	domainStarted := time.Now()
 	domainCtx, domainSpan := r.startStage(ctx, spanDomain)
-	domainLexical := index.domainLexical.scores(query)
 	var embedSpan traceSpan
 	if r.embedder != nil && len(index.domainVectors) > 0 {
 		_, embedSpan = r.startStage(domainCtx, spanEmbed)
 	}
-	domainSemantic, queryVector, usedEmbeddings, err := r.semanticScores(domainCtx, query, index.domainVectors)
+	queryVectors, err := r.embedQueries(domainCtx, index, queries)
+	usedEmbeddings := len(queryVectors) > 0
 	if embedSpan != nil {
 		if err != nil {
 			setStageAttrs(embedSpan, attribute.Bool("router.embedding_fallback", true))
@@ -513,21 +527,23 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 	}
 	if err != nil {
 		log.Printf("[Router] Warning: semantic embedding failed (%v); falling back to lexical routing", err)
-		usedEmbeddings = false
-		domainSemantic = make([]float64, len(index.domainVectors))
 	}
-	lexicalWeight, semanticWeight := r.weights(usedEmbeddings)
-	domainScores := fuse(domainLexical, domainSemantic, lexicalWeight, semanticWeight)
-	domainRanks := rankedIndices(domainScores)
-	toolLexical := index.toolLexical.scores(query)
-	toolSemantic := make([]float64, len(index.tools))
-	if usedEmbeddings {
-		for toolIndex, vector := range index.toolVectors {
-			toolSemantic[toolIndex] = cosine01(queryVector, vector, r.cfg.CosineFloor, r.cfg.CosineCeiling)
+	own := r.scoreIndex(index, queries[0], vectorAt(queryVectors, 0))
+	selectedDomains, allowedTools := r.selectDomains(index, rankedIndices(own.domains), own.tools)
+	scored := own
+	if len(queries) > 1 {
+		both := r.scoreIndex(index, queries[1], vectorAt(queryVectors, 1))
+		// Add the domains that context points at, without losing those that the
+		// utterance names.
+		moreDomains, moreTools := r.selectDomains(index, rankedIndices(both.domains), both.tools)
+		for _, domain := range moreDomains {
+			if !slices.Contains(selectedDomains, domain) {
+				selectedDomains = append(selectedDomains, domain)
+			}
 		}
+		maps.Copy(allowedTools, moreTools)
+		scored = r.withContext(own, both)
 	}
-	preliminaryToolScores := fuse(toolLexical, toolSemantic, lexicalWeight, semanticWeight)
-	selectedDomains, allowedTools := r.selectDomains(index, domainRanks, preliminaryToolScores)
 	domainLatency := time.Since(domainStarted)
 	setStageAttrs(domainSpan,
 		attribute.Int("router.domain_count", len(selectedDomains)),
@@ -539,7 +555,7 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 
 	selectStarted := time.Now()
 	selectCtx, selectSpan := r.startStage(ctx, spanSelect)
-	toolScores := preliminaryToolScores
+	toolScores := slices.Clone(scored.tools)
 	usedReranker := false
 	if r.reranker != nil {
 		shortlist := make([]Tool, 0, len(allowedTools))
@@ -558,6 +574,9 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 			for toolIndex := range allowedTools {
 				if score, exists := reranked[index.tools[toolIndex].ID]; exists {
 					toolScores[toolIndex] = (1-weight)*toolScores[toolIndex] + weight*math.Max(0, math.Min(1, score))
+					if strings.TrimSpace(request.Context) != "" { // the reranker saw it too
+						toolScores[toolIndex] = math.Min(toolScores[toolIndex], r.contextLimit(own, toolIndex))
+					}
 				}
 			}
 			finishSpan(rerankSpan, nil)
@@ -565,7 +584,7 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 	}
 	candidates := make([]Candidate, 0, len(allowedTools))
 	for toolIndex := range allowedTools {
-		candidates = append(candidates, Candidate{Tool: index.tools[toolIndex], Score: toolScores[toolIndex], LexicalScore: toolLexical[toolIndex], SemanticScore: toolSemantic[toolIndex]})
+		candidates = append(candidates, Candidate{Tool: index.tools[toolIndex], Score: toolScores[toolIndex], LexicalScore: own.toolLexical[toolIndex], SemanticScore: own.toolSemantic[toolIndex]})
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
 		if candidates[i].Score == candidates[j].Score {
@@ -611,29 +630,90 @@ func (r *Router) finishDecide(ctx context.Context, result RouteResult) {
 	finishSpan(decideSpan, nil)
 }
 
-func (r *Router) semanticScores(ctx context.Context, query string, vectors [][]float32) ([]float64, []float32, bool, error) {
-	if r.embedder == nil || len(vectors) == 0 {
-		return make([]float64, len(vectors)), nil, false, nil
+// indexScores holds how well one query matches every domain and tool.
+type indexScores struct {
+	domains, tools            []float64
+	toolLexical, toolSemantic []float64
+}
+
+func (r *Router) scoreIndex(index *compiledIndex, query string, vector []float32) indexScores {
+	lexicalWeight, semanticWeight := r.weights(vector != nil)
+	scores := indexScores{toolLexical: index.toolLexical.scores(query), toolSemantic: make([]float64, len(index.tools))}
+	domainSemantic := make([]float64, len(index.domains))
+	if vector != nil {
+		for i, domain := range index.domainVectors {
+			domainSemantic[i] = cosine01(vector, domain, r.cfg.CosineFloor, r.cfg.CosineCeiling)
+		}
+		for i, tool := range index.toolVectors {
+			scores.toolSemantic[i] = cosine01(vector, tool, r.cfg.CosineFloor, r.cfg.CosineCeiling)
+		}
 	}
-	val, err, _ := r.sf.Do(query, func() (any, error) {
-		queryVectors, err := r.embedder.Embed(ctx, []string{query})
+	scores.domains = fuse(index.domainLexical.scores(query), domainSemantic, lexicalWeight, semanticWeight)
+	scores.tools = fuse(scores.toolLexical, scores.toolSemantic, lexicalWeight, semanticWeight)
+	return scores
+}
+
+// withContext lets conversation context raise tool scores up to contextLimit.
+func (r *Router) withContext(own, both indexScores) indexScores {
+	result := own
+	result.tools = make([]float64, len(own.tools))
+	for i, score := range own.tools {
+		result.tools[i] = math.Min(math.Max(score, both.tools[i]), r.contextLimit(own, i))
+	}
+	return result
+}
+
+// contextLimit is the highest score a tool may reach once context is involved.
+// Context alone must never run a tool: one that the utterance itself does not
+// support with MinConfidence stays just below it, so the router asks at most.
+// Without a matching word, or a score in the ask band, it is not raised at all,
+// because a question after "thanks" is silly.
+func (r *Router) contextLimit(own indexScores, tool int) float64 {
+	score := own.tools[tool]
+	switch {
+	case score >= r.cfg.MinConfidence:
+		return 1
+	case own.toolLexical[tool] > 0 || score >= r.cfg.MinClarify:
+		return math.Nextafter(r.cfg.MinConfidence, 0)
+	default:
+		return score
+	}
+}
+
+// vectorAt returns nil when there are no embeddings.
+func vectorAt(vectors [][]float32, index int) []float32 {
+	if index >= len(vectors) {
+		return nil
+	}
+	return vectors[index]
+}
+
+// embedQueries returns one vector per query, or none without embeddings.
+func (r *Router) embedQueries(ctx context.Context, index *compiledIndex, queries []string) ([][]float32, error) {
+	if r.embedder == nil || len(index.domainVectors) == 0 {
+		return nil, nil
+	}
+	embed := func() (any, error) {
+		vectors, err := r.embedder.Embed(ctx, queries)
 		if err != nil {
 			return nil, fmt.Errorf("embed query: %w", err)
 		}
-		if len(queryVectors) != 1 {
-			return nil, fmt.Errorf("embedder returned %d query vectors", len(queryVectors))
+		if len(vectors) != len(queries) {
+			return nil, fmt.Errorf("embedder returned %d vectors for %d queries", len(vectors), len(queries))
 		}
-		return queryVectors[0], nil
-	})
+		return vectors, nil
+	}
+	// The prefix keeps a query apart from the keys that Refresh uses.
+	val, err, _ := r.sf.Do(fmt.Sprintf("query:%q", queries), embed)
+	if errors.Is(err, context.Canceled) && ctx.Err() == nil {
+		// Another caller with the same text gave up, for example a partial
+		// transcript that its final version replaced.
+		val, err = embed()
+	}
 	if err != nil {
-		return nil, nil, false, err
+		return nil, err
 	}
-	queryVector := val.([]float32)
-	scores := make([]float64, len(vectors))
-	for index, vector := range vectors {
-		scores[index] = cosine01(queryVector, vector, r.cfg.CosineFloor, r.cfg.CosineCeiling)
-	}
-	return scores, queryVector, true, nil
+	return val.([][]float32), nil
 }
 
 // embedBatch resolves embeddings for a list of documents.
@@ -790,7 +870,7 @@ var topicQuestionPatterns = []*regexp.Regexp{
 }
 
 func isTopicQuestion(utterance string) bool {
-	trimmed := strings.TrimSpace(utterance)
+	trimmed := strings.ReplaceAll(strings.TrimSpace(utterance), "’", "'")
 	for _, re := range topicQuestionPatterns {
 		if re.MatchString(trimmed) {
 			return true
@@ -897,6 +977,9 @@ func splitIntents(query string) []string {
 
 func splitIntentsWithKind(query string) ([]string, bool) {
 	query = strings.TrimSpace(query)
+	if len(query) > maxSplitBytes {
+		return []string{query}, false
+	}
 	matches := intentSplitRe.FindAllStringIndex(query, -1)
 	if len(matches) == 0 {
 		return []string{query}, false
@@ -950,9 +1033,14 @@ func splitIntentsWithKind(query string) ([]string, bool) {
 
 func insideQuotes(s string, pos int) bool {
 	inDouble := false
-	for i := 0; i < pos && i < len(s); i++ {
-		if s[i] == '"' {
+	for _, char := range s[:pos] {
+		switch char {
+		case '"':
 			inDouble = !inDouble
+		case '“':
+			inDouble = true
+		case '”':
+			inDouble = false
 		}
 	}
 	return inDouble
@@ -1024,30 +1112,23 @@ func mergeRouteResults(results []RouteResult) RouteResult {
 			}
 			reasons = append(reasons, res.Reason)
 		}
-		// Sort merged candidates by score descending
-		sort.SliceStable(mergedCandidates, func(i, j int) bool {
-			return mergedCandidates[i].Score > mergedCandidates[j].Score
-		})
-		// Re-assign ranks
+		// Keep the spoken order: "create the file, then email it" must not run
+		// backwards because the second request matches better.
+		scores := make([]float64, len(mergedCandidates))
 		for i := range mergedCandidates {
 			mergedCandidates[i].Rank = i + 1
+			scores[i] = mergedCandidates[i].Score
 		}
 		merged.Candidates = mergedCandidates
 		merged.Reason = "multi-intent: " + strings.Join(reasons, "; ")
-		if len(mergedCandidates) > 0 {
-			merged.Confidence = mergedCandidates[0].Score
-			if len(mergedCandidates) > 1 {
-				merged.Margin = mergedCandidates[0].Score - mergedCandidates[1].Score
-			} else {
-				merged.Margin = mergedCandidates[0].Score
-			}
-		}
+		_, best, second := topTwoScores(scores)
+		merged.Confidence, merged.Margin = best, best-second
 	} else if len(clarifying) > 0 {
 		merged.Decision = DecisionClarify
 		for _, res := range clarifying {
-			mergedCandidates = append(mergedCandidates, res.Candidates...)
 			reasons = append(reasons, res.Reason)
 		}
+		mergedCandidates = topOfEach(clarifying, 3)
 		merged.Candidates = mergedCandidates
 		merged.Reason = "multi-intent clarification: " + strings.Join(reasons, "; ")
 		if len(mergedCandidates) > 0 {
@@ -1092,6 +1173,35 @@ func mergeRouteResults(results []RouteResult) RouteResult {
 	}
 
 	return merged
+}
+
+// topOfEach picks up to limit different tools: the best one of every result,
+// then the second best ones, and so on, so that each request is represented.
+func topOfEach(results []RouteResult, limit int) []Candidate {
+	var picked []Candidate
+	seen := make(map[string]bool)
+	for rank := 0; ; rank++ {
+		more := false
+		for _, result := range results {
+			if rank >= len(result.Candidates) {
+				continue
+			}
+			more = true
+			candidate := result.Candidates[rank]
+			if seen[candidate.Tool.ID] {
+				continue
+			}
+			if len(picked) == limit {
+				return picked
+			}
+			seen[candidate.Tool.ID] = true
+			candidate.Rank = len(picked) + 1
+			picked = append(picked, candidate)
+		}
+		if !more {
+			return picked
+		}
+	}
 }
 
 func normalizeCacheKey(query, context string) string {

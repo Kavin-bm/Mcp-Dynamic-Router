@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -431,7 +430,7 @@ func TestMockServersAnswerPing(t *testing.T) {
 		t.Fatalf("build mock-servers: %v\n%s", err, out)
 	}
 
-	cmd := exec.Command(bin)
+	cmd := exec.Command(bin, "-weather", "127.0.0.1:0", "-calculator", "127.0.0.1:0")
 	cmd.Dir = dir
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start mock-servers: %v", err)
@@ -441,33 +440,29 @@ func TestMockServersAnswerPing(t *testing.T) {
 		_ = cmd.Wait()
 	}()
 
-	for _, addr := range []string{"127.0.0.1:8091", "127.0.0.1:8092"} {
-		deadline := time.Now().Add(3 * time.Second)
-		for {
-			conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-			if err == nil {
-				_ = conn.Close()
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("mock-server did not listen on %s: %v", addr, err)
-			}
-			time.Sleep(25 * time.Millisecond)
+	// The servers listen before they write this file, which names their ports.
+	// The limits are for a busy computer; normally this takes milliseconds.
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	config, err := LoadConfig(filepath.Join(dir, "mcp-mock.toml"))
+	for err != nil || len(config.Servers) != 2 {
+		if ctx.Err() != nil {
+			t.Fatalf("mock-servers did not start: %v", err)
 		}
+		time.Sleep(25 * time.Millisecond)
+		config, err = LoadConfig(filepath.Join(dir, "mcp-mock.toml"))
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	for _, endpoint := range []string{"http://127.0.0.1:8091/mcp", "http://127.0.0.1:8092/mcp"} {
+	for _, server := range config.Servers {
 		c := mcp.NewClient(&mcp.Implementation{Name: "ping-test", Version: "1"}, nil)
-		sess, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
+		sess, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
 		if err != nil {
-			t.Fatalf("connect %s: %v", endpoint, err)
+			t.Fatalf("connect %s: %v", server.URL, err)
 		}
 		err = sess.Ping(ctx, nil)
 		_ = sess.Close()
 		if err != nil {
-			t.Fatalf("ping %s failed: %v", endpoint, err)
+			t.Fatalf("ping %s failed: %v", server.URL, err)
 		}
 	}
 }

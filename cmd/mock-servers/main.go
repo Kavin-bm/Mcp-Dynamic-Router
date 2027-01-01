@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -25,6 +27,10 @@ type jsonRPCResponse struct {
 }
 
 func main() {
+	weatherAddress := flag.String("weather", ":8091", "listen address of the weather service; port 0 picks a free one")
+	calcAddress := flag.String("calculator", ":8092", "listen address of the calculator service; port 0 picks a free one")
+	flag.Parse()
+
 	// 1. Define and start the Weather Service
 	weatherMux := http.NewServeMux()
 	weatherMux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
@@ -151,32 +157,44 @@ func main() {
 		json.NewEncoder(w).Encode(res)
 	})
 
+	// Listen before writing the config file, so the servers answer as soon as it exists.
+	weatherListener, err := net.Listen("tcp", *weatherAddress)
+	if err != nil {
+		log.Fatalf("Weather Service: %v", err)
+	}
+	calcListener, err := net.Listen("tcp", *calcAddress)
+	if err != nil {
+		log.Fatalf("Calculator Service: %v", err)
+	}
+	weatherPort := weatherListener.Addr().(*net.TCPAddr).Port
+	calcPort := calcListener.Addr().(*net.TCPAddr).Port
+
 	// Start servers in separate goroutines
 	go func() {
-		log.Println("[Mock Server] Starting Weather Service on :8091/mcp...")
-		if err := http.ListenAndServe(":8091", weatherMux); err != nil {
+		log.Printf("[Mock Server] Starting Weather Service on :%d/mcp...", weatherPort)
+		if err := http.Serve(weatherListener, weatherMux); err != nil {
 			log.Printf("Weather Service stopped: %v", err)
 		}
 	}()
 
 	go func() {
-		log.Println("[Mock Server] Starting Calculator Service on :8092/mcp...")
-		if err := http.ListenAndServe(":8092", calcMux); err != nil {
+		log.Printf("[Mock Server] Starting Calculator Service on :%d/mcp...", calcPort)
+		if err := http.Serve(calcListener, calcMux); err != nil {
 			log.Printf("Calculator Service stopped: %v", err)
 		}
 	}()
 
 	// 3. Write dynamic config file 'mcp-mock.toml'
-	mcpConfig := `[[servers]]
+	mcpConfig := fmt.Sprintf(`[[servers]]
 name = "weather-service"
-url = "http://localhost:8091/mcp"
+url = "http://localhost:%d/mcp"
 transport = "streamable-http"
 
 [[servers]]
 name = "calculator-service"
-url = "http://localhost:8092/mcp"
+url = "http://localhost:%d/mcp"
 transport = "streamable-http"
-`
+`, weatherPort, calcPort)
 	if err := os.WriteFile("mcp-mock.toml", []byte(mcpConfig), 0644); err != nil {
 		log.Fatalf("Failed to write mcp-mock.toml: %v", err)
 	}
