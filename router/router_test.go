@@ -234,10 +234,8 @@ func TestRouterRouteCaching(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Modify the registry and invalidate compilation index,
-	// verifying that we get the cached result.
-	router.registry.RemoveServer("weather")
-	router.index = nil // Invalidate to force crash if cache misses
+	// Empty the index without changing its version: a cache miss would find no tool.
+	router.index = &compiledIndex{version: router.index.version, toolLexical: newLexicalIndex(nil), domainLexical: newLexicalIndex(nil)}
 
 	res2, err := router.Route(context.Background(), RouteRequest{Utterance: "get weather forecast"})
 	if err != nil {
@@ -246,6 +244,41 @@ func TestRouterRouteCaching(t *testing.T) {
 
 	if res2.Decision != res1.Decision || len(res2.Candidates) != len(res1.Candidates) {
 		t.Fatalf("cached result mismatch: %+v vs %+v", res2, res1)
+	}
+}
+
+func TestRemovedToolIsNotRoutedFromTheCache(t *testing.T) {
+	ctx := context.Background()
+	registry := NewRegistry()
+	for server, tool := range map[string]Tool{"weather": weatherTool(), "music": {Name: "play_music", Description: "Play music on a speaker"}} {
+		if err := registry.ReplaceServer(server, []Tool{tool}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := New(registry, nil, DefaultConfig())
+	route := func() RouteResult {
+		t.Helper()
+		if err := router.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		result, err := router.Route(ctx, RouteRequest{Utterance: "get weather forecast"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if got := route(); got.Decision != DecisionSelected || got.Candidates[0].Tool.Server != "weather" {
+		t.Fatalf("setup: %+v", got)
+	}
+	registry.RemoveServer("weather")
+	for _, candidate := range route().Candidates {
+		if candidate.Tool.Server == "weather" {
+			t.Fatalf("routed to a removed tool: %s", candidate.Tool.ID)
+		}
+	}
+	registry.RemoveServer("music")
+	if got := route(); got.Decision != DecisionNoTool || len(got.Candidates) != 0 {
+		t.Fatalf("no tools are left, got %+v", got)
 	}
 }
 

@@ -111,7 +111,12 @@ func WithReranker(reranker Reranker) Option {
 
 func (r *Router) Refresh(ctx context.Context) error {
 	snapshot := r.registry.Snapshot()
-	if len(snapshot.Tools) == 0 {
+	r.mu.RLock()
+	built := r.index != nil
+	r.mu.RUnlock()
+	// At startup an empty registry is a mistake. Later it means every tool was
+	// removed, and the old index must not keep routing to them.
+	if len(snapshot.Tools) == 0 && !built {
 		return fmt.Errorf("cannot build router index: registry is empty")
 	}
 
@@ -777,12 +782,17 @@ func normalizeCacheKey(query, context string) string {
 }
 
 func (r *Router) lookupRouteCache(query, context string) (RouteResult, bool) {
+	r.mu.RLock()
+	index := r.index
+	r.mu.RUnlock()
+
 	r.routeCacheMu.RLock()
 	defer r.routeCacheMu.RUnlock()
 
 	key := normalizeCacheKey(query, context)
 	entry, found := r.routeCache[key]
-	if !found || time.Now().After(entry.expiresAt) {
+	// A result from an older index may name a tool that has since been removed.
+	if !found || time.Now().After(entry.expiresAt) || index == nil || entry.result.Trace.RegistryVersion != index.version {
 		return RouteResult{}, false
 	}
 	return entry.result, true
