@@ -7,7 +7,9 @@ import (
 	"strings"
 )
 
-var tokenPattern = regexp.MustCompile(`[\p{L}\p{N}][\p{L}\p{N}_+.-]*`)
+// A word may contain '.' and '-' (main.go, v1.2, text-to-speech) but not end in
+// one, so "calendar." at the end of a sentence is the same word as "calendar".
+var tokenPattern = regexp.MustCompile(`[\p{L}\p{N}](?:[\p{L}\p{N}_+.-]*[\p{L}\p{N}_+])?`)
 
 var stopWords = map[string]struct{}{
 	"a": {}, "an": {}, "and": {}, "for": {}, "i": {}, "is": {}, "me": {}, "my": {},

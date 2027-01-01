@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -254,6 +255,21 @@ func weatherTool() Tool {
 
 func structured(domain, purpose, invoke, parameters, limitations, example string) string {
 	return "Domain: " + domain + "\nPurpose: " + purpose + ".\nInvoke when: Call this tool when " + invoke + ".\nParameters: " + parameters + ".\nLimitations: " + limitations + ".\nExample: User: " + example + " Arguments: {}"
+}
+
+func TestTokenizeIgnoresTrailingPunctuation(t *testing.T) {
+	cases := map[string][]string{
+		"Show my calendar.":        {"show", "calendar"},
+		"Turn off the lights...":   {"turn", "off", "light"},
+		"well- lit":                {"well", "lit"},
+		"main.go, c++ and v1.2.":   {"main.go", "c++", "v1.2"},
+		"text-to-speech set_timer": {"text-to-speech", "set_timer"},
+	}
+	for text, want := range cases {
+		if got := tokenize(text); !reflect.DeepEqual(got, want) {
+			t.Errorf("tokenize(%q) = %q, want %q", text, got, want)
+		}
+	}
 }
 
 func TestStemmingTokenization(t *testing.T) {
