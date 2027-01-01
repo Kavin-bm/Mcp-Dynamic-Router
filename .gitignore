@@ -3,4 +3,6 @@
 .vscode/
 bin/
 coverage.out
+/mcp.toml
+/mcp-mock.toml
 *.log

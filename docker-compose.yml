@@ -5,14 +5,25 @@ services:
       dockerfile: Dockerfile
     container_name: mcp-dynamic-router
     ports:
-      - "8090:8090"
+      # Only this computer. To publish it on the network, set ROUTERD_TOKEN first.
+      - "127.0.0.1:8090:8090"
     volumes:
-      # Mount the production mcp config file from the host.
+      # Your own config: cp mcp.toml.example mcp.toml
+      # In a container 127.0.0.1 is the container itself. For a server on your
+      # computer, use http://host.docker.internal:PORT/mcp in mcp.toml.
       # Changes to this file will trigger automatic hot-reloads within 2 seconds.
-      - ./mcp.toml.example:/etc/routerd/mcp.toml:ro
+      - type: bind
+        source: ./mcp.toml
+        target: /etc/routerd/mcp.toml
+        read_only: true
+        bind:
+          create_host_path: false
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Optional environment variables if using remote LLM API providers or services
     environment:
       - OLLAMA_HOST=http://ollama:11434
+      - ROUTERD_TOKEN
     healthcheck:
       # Alpine includes wget by default, making it ideal for the health check probe.
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8090/healthz || exit 1"]
