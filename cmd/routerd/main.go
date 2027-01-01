@@ -28,6 +28,8 @@ import (
 	"github.com/kavin-bm/mcp-dynamic-router/telemetry"
 )
 
+var version = "dev"
+
 type streamRequest struct {
 	SessionID  string  `json:"session_id"`
 	Transcript string  `json:"transcript"`
@@ -85,7 +87,13 @@ func main() {
 	selectorModel := flag.String("selector-model", "", "optional Ollama tool-selector model")
 	tracing := flag.Bool("tracing", false, "emit OpenTelemetry spans for each routing stage (off by default; also enabled by MCP_ROUTER_TRACING=1|true|yes|on)")
 	allowOrigin := flag.String("allow-origin", "", "comma-separated web origins whose pages may call the API, e.g. https://app.example.com (default: none)")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 
 	options := dynamicrouter.Options{MCPConfigPath: *mcpConfig, RouterConfig: router.DefaultConfig()}
 	if *tracing || telemetry.Enabled() {

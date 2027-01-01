@@ -49,6 +49,18 @@ Stream RAG (`POST /v1/stream`) routes ASR partials through the same engine. A to
 
 `routerd` watches `mcp.toml` and swaps server connections when the file parses. A broken edit does not drop the working set. Tools of a server you remove are no longer routed to.
 
+## Install
+
+Prebuilt binaries, container images, and `@latest` module installs will be available starting from the next release.
+
+- **Download:** grab the archive for macOS, Linux, or Windows (`amd64`/`arm64`) from [GitHub Releases](https://github.com/Kavin-bm/Mcp-Dynamic-Router/releases) (includes `routerd` and `mock-servers` so you can run the Quickstart without Go).
+- **Docker:** `docker pull ghcr.io/kavin-bm/mcp-dynamic-router:latest`
+- **Go:**
+
+```bash
+go install github.com/kavin-bm/mcp-dynamic-router/cmd/routerd@latest
+```
+
 ## Quickstart
 
 The mock servers need no external MCP processes.

@@ -1,0 +1,13 @@
+.git
+.github
+.DS_Store
+dist
+bin
+assets
+examples
+testdata
+*.md
+*.log
+coverage.out
+mcp.toml
+mcp-mock.toml
