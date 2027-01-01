@@ -151,7 +151,9 @@ func (c *Client) Connect(ctx context.Context, server Server) error {
 		if server.Command == "" {
 			return fmt.Errorf("server %q uses stdio transport but command is empty", server.Name)
 		}
-		cmd := exec.CommandContext(ctx, server.Command, server.Args...)
+		// Not CommandContext: ctx only covers connecting, and ending it would kill
+		// the server. Closing the session stops the process.
+		cmd := exec.Command(server.Command, server.Args...)
 		if len(server.Env) > 0 {
 			cmd.Env = append([]string(nil), os.Environ()...)
 			for k, v := range server.Env {
@@ -345,11 +347,19 @@ func (c *Client) checkConfigChanges(ctx context.Context) {
 	c.mu.Unlock()
 
 	log.Printf("[MCP Watcher] Config file %s modified; performing hot-reload for %d servers...", path, len(newConfig.Servers))
+	// Their tools go with them. Servers still in the file add theirs again below.
+	for _, name := range c.ConnectedServers() {
+		c.registry.RemoveServer(name)
+	}
 	_ = c.closeSessions()
 	// Use connectConfig instead of connectServers to avoid re-parsing the validated config
 	_, reloadErr := c.connectConfig(ctx, newConfig)
 	if reloadErr != nil {
 		log.Printf("[MCP Watcher] Reload failed for config %s: %v", path, reloadErr)
+		// connectConfig only rebuilds the index when a server connects.
+		if c.onToolsChanged != nil {
+			_ = c.onToolsChanged(ctx)
+		}
 	} else {
 		log.Printf("[MCP Watcher] Reload succeeded. All connections refreshed.")
 	}
