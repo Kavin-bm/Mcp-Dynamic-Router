@@ -1,10 +1,14 @@
 package mcpclient
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,10 +17,38 @@ import (
 	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
-const stdioServerEnv = "ROUTER_TEST_STDIO_SERVER"
+const (
+	stdioServerEnv = "ROUTER_TEST_STDIO_SERVER"
+	badProtoEnv    = "ROUTER_TEST_BAD_PROTO"
+	pidFileEnv     = "ROUTER_TEST_PID_FILE"
+)
 
 // The tests start this test binary again as their stdio MCP server.
 func TestMain(m *testing.M) {
+	if os.Getenv(badProtoEnv) != "" {
+		if pidPath := os.Getenv(pidFileEnv); pidPath != "" {
+			_ = os.WriteFile(pidPath, []byte(strconv.Itoa(os.Getpid())), 0o600)
+		}
+		reader := bufio.NewReader(os.Stdin)
+		if line, err := reader.ReadBytes('\n'); err == nil {
+			var req struct {
+				ID any `json:"id"`
+			}
+			_ = json.Unmarshal(line, &req)
+			resp, _ := json.Marshal(map[string]any{
+				"jsonrpc": "2.0",
+				"id":      req.ID,
+				"result": map[string]any{
+					"protocolVersion": "1999-01-01",
+					"capabilities":    map[string]any{},
+					"serverInfo":      map[string]any{"name": "bad-proto", "version": "1"},
+				},
+			})
+			_, _ = os.Stdout.Write(append(resp, '\n'))
+		}
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
 	if os.Getenv(stdioServerEnv) == "" {
 		os.Exit(m.Run())
 	}
@@ -107,4 +139,52 @@ func TestReloadDropsToolsOfServersNoLongerConfigured(t *testing.T) {
 	if tools := reload(); len(tools) != 0 {
 		t.Fatalf("no server is connected, got %+v", tools)
 	}
+}
+
+func TestStdioConnectUnsupportedProtocolKillsChildProcess(t *testing.T) {
+	pidPath := filepath.Join(t.TempDir(), "child.pid")
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(pidPath); err == nil {
+			if pid, err := strconv.Atoi(string(data)); err == nil && pid > 0 {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+
+	registry := router.NewRegistry()
+	client := New(registry, nil)
+	defer client.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := client.Connect(ctx, Server{
+		Name:      "bad-proto",
+		Transport: "stdio",
+		Command:   os.Args[0],
+		Env: map[string]string{
+			badProtoEnv: "1",
+			pidFileEnv:  pidPath,
+		},
+	})
+	if err == nil {
+		t.Fatal("expected Connect to fail on unsupported protocol version")
+	}
+
+	data, err := os.ReadFile(pidPath)
+	if err != nil {
+		t.Fatalf("child did not start or write pid file: %v", err)
+	}
+	pid, err := strconv.Atoi(string(data))
+	if err != nil {
+		t.Fatalf("invalid pid %q: %v", string(data), err)
+	}
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("child process %d leaked after failed Connect", pid)
 }

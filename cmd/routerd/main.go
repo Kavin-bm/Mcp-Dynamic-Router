@@ -143,10 +143,6 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if token == "" && !isLoopback(*listen) {
-		log.Printf("Warning: %s is reachable from other computers and any of them can run your tools. Set ROUTERD_TOKEN to require a token.", *listen)
-	}
-
 	server := &http.Server{
 		Addr:              *listen,
 		Handler:           guarded,

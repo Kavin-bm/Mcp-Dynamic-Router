@@ -144,44 +144,71 @@ func (r *Router) Refresh(ctx context.Context) error {
 		index.toolLexical = newLexicalIndex(index.toolDocuments)
 		index.domainLexical = newLexicalIndex(index.domainDocs)
 
-		if r.embedder != nil {
-			toolVectors, err := r.embedBatch(ctx, index.toolDocuments)
-			if err != nil {
-				return nil, fmt.Errorf("embed tool descriptions: %w", err)
+		if r.embedder != nil && len(index.toolDocuments) > 0 {
+			if err := r.populateEmbeddings(ctx, index); err != nil {
+				log.Printf("[Router] Warning: failed to embed descriptions (%v); building lexical-only index", err)
+				index.toolVectors = nil
+				index.domainVectors = nil
 			}
-			domainVectors, err := r.embedBatch(ctx, index.domainDocs)
-			if err != nil {
-				return nil, fmt.Errorf("embed domain descriptions: %w", err)
-			}
-			if len(toolVectors) != len(index.tools) || len(domainVectors) != len(index.domains) {
-				return nil, fmt.Errorf("embedder returned an unexpected vector count")
-			}
-			index.toolVectors, index.domainVectors = toolVectors, domainVectors
-
-			// Clean up stale embeddings from cache
-			validTexts := make(map[string]struct{}, len(index.toolDocuments)+len(index.domainDocs))
-			for _, text := range index.toolDocuments {
-				validTexts[text] = struct{}{}
-			}
-			for _, text := range index.domainDocs {
-				validTexts[text] = struct{}{}
-			}
-			r.cacheMu.Lock()
-			for k := range r.embedCache {
-				if _, ok := validTexts[k]; !ok {
-					delete(r.embedCache, k)
-				}
-			}
-			r.cacheMu.Unlock()
-			r.saveEmbeddingCache()
 		}
 
 		r.mu.Lock()
-		r.index = index
+		stale := r.index != nil && r.index.version > index.version
+		if !stale {
+			r.index = index
+		}
 		r.mu.Unlock()
+		if stale {
+			return nil, nil
+		}
+
+		if r.embedder != nil && (len(index.toolDocuments) == 0 || index.toolVectors != nil) {
+			r.pruneEmbeddingCache(index)
+		}
 		return nil, nil
 	})
 	return err
+}
+
+func (r *Router) populateEmbeddings(ctx context.Context, index *compiledIndex) error {
+	toolVectors, err := r.embedBatch(ctx, index.toolDocuments)
+	if err != nil {
+		return fmt.Errorf("embed tool descriptions: %w", err)
+	}
+	domainVectors, err := r.embedBatch(ctx, index.domainDocs)
+	if err != nil {
+		return fmt.Errorf("embed domain descriptions: %w", err)
+	}
+	if len(toolVectors) != len(index.tools) || len(domainVectors) != len(index.domains) {
+		return fmt.Errorf("embedder returned an unexpected vector count")
+	}
+	index.toolVectors, index.domainVectors = toolVectors, domainVectors
+	return nil
+}
+
+func (r *Router) pruneEmbeddingCache(index *compiledIndex) {
+	r.mu.RLock()
+	current := r.index == index
+	r.mu.RUnlock()
+	if !current {
+		return
+	}
+
+	validTexts := make(map[string]struct{}, len(index.toolDocuments)+len(index.domainDocs))
+	for _, text := range index.toolDocuments {
+		validTexts[text] = struct{}{}
+	}
+	for _, text := range index.domainDocs {
+		validTexts[text] = struct{}{}
+	}
+	r.cacheMu.Lock()
+	for k := range r.embedCache {
+		if _, ok := validTexts[k]; !ok {
+			delete(r.embedCache, k)
+		}
+	}
+	r.cacheMu.Unlock()
+	r.saveEmbeddingCache()
 }
 
 func (r *Router) Route(ctx context.Context, request RouteRequest) (result RouteResult, err error) {

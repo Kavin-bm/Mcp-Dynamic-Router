@@ -43,7 +43,7 @@ One `Route` call does the following:
 
 `RouteResult.Trace` is always filled in. It records registry version, selected domains, stage latencies, and whether embeddings or the reranker ran. That struct is separate from OpenTelemetry, which is off unless you enable it.
 
-If the embedder or reranker errors on a query, routing continues on the scores it already has. Index build still fails if the embedder cannot embed the tool descriptions.
+If the embedder or reranker errors on a query, routing continues on the scores it already has. If it cannot embed the tool descriptions, the index is built from words only, a warning is logged, and embeddings are tried again at the next tool change or restart.
 
 Stream RAG (`POST /v1/stream`) routes ASR partials through the same engine. A tool becomes `stable` after `StableUpdates` identical winners (default 2). Only tools marked `read_only` may be prefetched. Mutating tools are not called speculatively.
 
@@ -245,7 +245,7 @@ It can run any tool it is connected to, so it limits who may ask:
 
 - **Web pages are refused.** Without this, any site open in your browser could call your tools. To let a page of your own in, start `routerd` with `-allow-origin https://app.example.com` (comma-separated for several).
 - **Other programs on the same computer need nothing.** `curl`, Python and Node agents work as before.
-- **On a network, set a token.** With `ROUTERD_TOKEN` set, every endpoint except `/healthz` needs `Authorization: Bearer <token>`. Without one, `routerd` warns at start-up when `-listen` is not a loopback address.
+- **On a network, a token is required.** `routerd` does not start on an address other computers can reach unless `ROUTERD_TOKEN` is set. Every endpoint except `/healthz` then needs `Authorization: Bearer <token>`. This includes Docker, where `routerd` listens on `0.0.0.0` inside the container.
 - **Other host names need the token too.** On a loopback address and without a token, requests must use `localhost`, `127.0.0.1` or `[::1]`. A container that calls `host.docker.internal` needs `ROUTERD_TOKEN`.
 
 | Endpoint | Method | Purpose |
@@ -284,13 +284,14 @@ A description the auditor accepts has `Domain`, `Purpose`, `Invoke when`, `Param
 
 ```bash
 docker build -t mcp-dynamic-router .
-docker run -d -p 127.0.0.1:8090:8090 \
+export ROUTERD_TOKEN="$(openssl rand -hex 24)"
+docker run -d -p 127.0.0.1:8090:8090 -e ROUTERD_TOKEN \
   -v "$(pwd)/mcp.toml:/etc/routerd/mcp.toml:ro" \
   mcp-dynamic-router \
   -listen 0.0.0.0:8090 -mcp /etc/routerd/mcp.toml
 ```
 
-`docker-compose.yml` publishes the same port on this computer only, mounts your `mcp.toml`, and checks `/healthz`. Create that file first: `cp mcp.toml.example mcp.toml`. Inside the container `127.0.0.1` is the container itself, so write `http://host.docker.internal:PORT/mcp` for a server on your computer. Pass `-tracing` or `MCP_ROUTER_TRACING=1` in the service command when you want spans. Set `OTEL_EXPORTER_OTLP_ENDPOINT` when a collector is available; otherwise traces are written to the container stdout.
+`docker-compose.yml` publishes the same port on this computer only, mounts your `mcp.toml`, and checks `/healthz`. Create that file first (`cp mcp.toml.example mcp.toml`) and export `ROUTERD_TOKEN`; your agent sends the same token. Inside the container `127.0.0.1` is the container itself, so write `http://host.docker.internal:PORT/mcp` for a server on your computer. Pass `-tracing` or `MCP_ROUTER_TRACING=1` in the service command when you want spans. Set `OTEL_EXPORTER_OTLP_ENDPOINT` when a collector is available; otherwise traces are written to the container stdout.
 
 ## Development
 

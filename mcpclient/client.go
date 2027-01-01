@@ -46,10 +46,18 @@ type ConnectReport struct {
 	Failed    map[string]string `json:"failed,omitempty"`
 }
 
+const (
+	defaultReloadTimeout = 30 * time.Second
+	defaultCloseTimeout  = 2 * time.Second
+)
+
 type session struct {
 	mu      sync.Mutex
 	server  Server
 	session *mcp.ClientSession
+	cmd     *exec.Cmd
+	ctx     context.Context
+	cancel  context.CancelFunc
 }
 
 // Client manages active connections to MCP servers, mirrors their tools to the
@@ -66,6 +74,8 @@ type Client struct {
 	watcherCancel      context.CancelFunc // Cancels the background file watcher goroutine
 	watcherWait        sync.WaitGroup     // Coordinates watcher shutdown
 	onReload           func()             // Test hook called after checkConfigChanges reloads config
+	reloadTimeout      time.Duration      // Override for reload deadline (defaults to defaultReloadTimeout)
+	closeTimeout       time.Duration      // Override for session close deadline (defaults to defaultCloseTimeout)
 	clientName         string             // Name sent in mcp.ClientOptions
 	clientVersion      string             // Version sent in mcp.ClientOptions
 }
@@ -145,6 +155,7 @@ func (c *Client) Connect(ctx context.Context, server Server) error {
 	if server.Transport == "" {
 		server.Transport = "streamable-http"
 	}
+	var cmd *exec.Cmd
 	var transport mcp.Transport
 	switch server.Transport {
 	case "stdio":
@@ -153,7 +164,7 @@ func (c *Client) Connect(ctx context.Context, server Server) error {
 		}
 		// Not CommandContext: ctx only covers connecting, and ending it would kill
 		// the server. Closing the session stops the process.
-		cmd := exec.Command(server.Command, server.Args...)
+		cmd = exec.Command(server.Command, server.Args...)
 		if len(server.Env) > 0 {
 			cmd.Env = append([]string(nil), os.Environ()...)
 			for k, v := range server.Env {
@@ -170,7 +181,8 @@ func (c *Client) Connect(ctx context.Context, server Server) error {
 		return fmt.Errorf("server %q uses unsupported transport %q; use streamable-http or stdio", server.Name, server.Transport)
 	}
 
-	holder := &session{server: server}
+	sessionCtx, sessionCancel := context.WithCancel(context.Background())
+	holder := &session{server: server, cmd: cmd, ctx: sessionCtx, cancel: sessionCancel}
 	client := mcp.NewClient(&mcp.Implementation{Name: c.clientName, Version: c.clientVersion}, &mcp.ClientOptions{
 		KeepAlive:          30 * time.Second,
 		ElicitationHandler: c.resolveElicitation(server.Name),
@@ -180,6 +192,11 @@ func (c *Client) Connect(ctx context.Context, server Server) error {
 	})
 	connected, err := client.Connect(ctx, transport, nil)
 	if err != nil {
+		sessionCancel()
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
 		return fmt.Errorf("connect %s: %w", server.Name, err)
 	}
 	holder.session = connected
@@ -188,16 +205,16 @@ func (c *Client) Connect(ctx context.Context, server Server) error {
 	previous := c.sessions[server.Name]
 	c.sessions[server.Name] = holder
 	c.mu.Unlock()
-	if previous != nil && previous.session != nil {
-		_ = previous.session.Close()
+	if previous != nil {
+		_ = c.closeSession(previous)
 	}
 	if err := c.SyncServer(ctx, server.Name); err != nil {
-		_ = connected.Close()
 		c.mu.Lock()
 		if c.sessions[server.Name] == holder {
 			delete(c.sessions, server.Name)
 		}
 		c.mu.Unlock()
+		_ = c.closeSession(holder)
 		return err
 	}
 	return nil
@@ -210,7 +227,9 @@ func (c *Client) SyncServer(ctx context.Context, serverName string) error {
 	}
 	holder.mu.Lock()
 	defer holder.mu.Unlock()
-	response, err := holder.session.ListTools(ctx, &mcp.ListToolsParams{})
+	syncCtx, cancel := withSessionContext(ctx, holder.ctx)
+	defer cancel()
+	response, err := holder.session.ListTools(syncCtx, &mcp.ListToolsParams{})
 	if err != nil {
 		return fmt.Errorf("list tools from %s: %w", serverName, err)
 	}
@@ -222,6 +241,11 @@ func (c *Client) SyncServer(ctx context.Context, serverName string) error {
 		}
 		readOnly := source.Annotations != nil && source.Annotations.ReadOnlyHint
 		tools = append(tools, router.Tool{Server: serverName, Name: source.Name, Description: source.Description, InputSchema: schema, ReadOnly: readOnly})
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.sessions[serverName] != holder {
+		return fmt.Errorf("MCP server %q is not connected", serverName)
 	}
 	return c.registry.ReplaceServer(serverName, tools)
 }
@@ -248,9 +272,9 @@ func (c *Client) Call(ctx context.Context, tool router.Tool, arguments map[strin
 	if err != nil {
 		return nil, err
 	}
-	holder.mu.Lock()
-	defer holder.mu.Unlock()
-	result, err := holder.session.CallTool(ctx, &mcp.CallToolParams{Name: tool.Name, Arguments: arguments})
+	callCtx, cancel := withSessionContext(ctx, holder.ctx)
+	defer cancel()
+	result, err := holder.session.CallTool(callCtx, &mcp.CallToolParams{Name: tool.Name, Arguments: arguments})
 	if err != nil {
 		return nil, fmt.Errorf("call %s: %w", tool.ID, err)
 	}
@@ -267,22 +291,97 @@ func (c *Client) Close() error {
 	c.mu.Unlock()
 	c.watcherWait.Wait()
 
-	return c.closeSessions()
+	_, err := c.closeSessions()
+	return err
 }
 
 // closeSessions closes active connections to all servers without stopping the config watcher.
-func (c *Client) closeSessions() error {
+func (c *Client) closeSessions() ([]string, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	var first error
-	for name, holder := range c.sessions {
-		log.Printf("[MCP Client] Closing connection session for server %q", name)
-		if err := holder.session.Close(); err != nil && first == nil {
-			first = fmt.Errorf("close %s: %w", name, err)
-		}
-	}
+	sessions := c.sessions
 	c.sessions = make(map[string]*session)
-	return first
+	c.mu.Unlock()
+
+	names := make([]string, 0, len(sessions))
+	for name := range sessions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var (
+		errMu sync.Mutex
+		first error
+		wg    sync.WaitGroup
+	)
+	for name, holder := range sessions {
+		wg.Add(1)
+		go func(name string, holder *session) {
+			defer wg.Done()
+			log.Printf("[MCP Client] Closing connection session for server %q", name)
+			if err := c.closeSession(holder); err != nil {
+				errMu.Lock()
+				if first == nil {
+					first = fmt.Errorf("close %s: %w", name, err)
+				}
+				errMu.Unlock()
+			}
+		}(name, holder)
+	}
+	wg.Wait()
+	return names, first
+}
+
+func (c *Client) closeSession(holder *session) error {
+	if holder == nil {
+		return nil
+	}
+	if holder.cancel != nil {
+		holder.cancel()
+	}
+	if holder.session == nil {
+		return nil
+	}
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- holder.session.Close()
+	}()
+	timer := time.NewTimer(c.getCloseTimeout())
+	defer timer.Stop()
+	select {
+	case err := <-errCh:
+		return err
+	case <-timer.C:
+		if holder.cmd != nil && holder.cmd.Process != nil {
+			_ = holder.cmd.Process.Kill()
+		}
+		return fmt.Errorf("close session timed out")
+	}
+}
+
+func (c *Client) getReloadTimeout() time.Duration {
+	if c.reloadTimeout > 0 {
+		return c.reloadTimeout
+	}
+	return defaultReloadTimeout
+}
+
+func (c *Client) getCloseTimeout() time.Duration {
+	if c.closeTimeout > 0 {
+		return c.closeTimeout
+	}
+	return defaultCloseTimeout
+}
+
+func withSessionContext(ctx, sessionCtx context.Context) (context.Context, context.CancelFunc) {
+	if sessionCtx == nil {
+		return context.WithCancel(ctx)
+	}
+	derived, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(sessionCtx, cancel)
+	return derived, func() {
+		stop()
+		cancel()
+	}
 }
 
 // startWatcher registers the config file path and starts a background polling ticker
@@ -347,18 +446,25 @@ func (c *Client) checkConfigChanges(ctx context.Context) {
 	c.mu.Unlock()
 
 	log.Printf("[MCP Watcher] Config file %s modified; performing hot-reload for %d servers...", path, len(newConfig.Servers))
-	// Their tools go with them. Servers still in the file add theirs again below.
-	for _, name := range c.ConnectedServers() {
+	removedServers, _ := c.closeSessions()
+	// Remove old tools after sessions have stopped so in-flight notifications
+	// cannot re-register tools for disconnected servers.
+	for _, name := range removedServers {
 		c.registry.RemoveServer(name)
 	}
-	_ = c.closeSessions()
+	reloadTimeout := c.getReloadTimeout()
+	reloadCtx, cancel := context.WithTimeout(ctx, reloadTimeout)
+	defer cancel()
 	// Use connectConfig instead of connectServers to avoid re-parsing the validated config
-	_, reloadErr := c.connectConfig(ctx, newConfig)
+	_, reloadErr := c.connectConfig(reloadCtx, newConfig)
 	if reloadErr != nil {
 		log.Printf("[MCP Watcher] Reload failed for config %s: %v", path, reloadErr)
-		// connectConfig only rebuilds the index when a server connects.
-		if c.onToolsChanged != nil {
-			_ = c.onToolsChanged(ctx)
+		// connectConfig only rebuilds the index when a server connects, or may
+		// fail to rebuild if reloadCtx expired on another slow server.
+		if c.onToolsChanged != nil && ctx.Err() == nil {
+			indexCtx, indexCancel := context.WithTimeout(ctx, reloadTimeout)
+			_ = c.onToolsChanged(indexCtx)
+			indexCancel()
 		}
 	} else {
 		log.Printf("[MCP Watcher] Reload succeeded. All connections refreshed.")

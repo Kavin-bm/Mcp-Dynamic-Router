@@ -47,6 +47,8 @@ func main() {
 		case "notifications/initialized":
 			w.WriteHeader(http.StatusNoContent)
 			return
+		case "ping":
+			res.Result = map[string]any{}
 		case "tools/list":
 			res.Result = map[string]any{
 				"tools": []map[string]any{
@@ -107,6 +109,8 @@ func main() {
 		case "notifications/initialized":
 			w.WriteHeader(http.StatusNoContent)
 			return
+		case "ping":
+			res.Result = map[string]any{}
 		case "tools/list":
 			res.Result = map[string]any{
 				"tools": []map[string]any{

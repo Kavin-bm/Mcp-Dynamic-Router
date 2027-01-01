@@ -20,10 +20,11 @@ services:
           create_host_path: false
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # Optional environment variables if using remote LLM API providers or services
+    # ROUTERD_TOKEN is required because routerd listens on 0.0.0.0 inside the container.
+    # Generate one with: export ROUTERD_TOKEN=$(openssl rand -hex 24)
     environment:
       - OLLAMA_HOST=http://ollama:11434
-      - ROUTERD_TOKEN
+      - "ROUTERD_TOKEN=${ROUTERD_TOKEN:?set ROUTERD_TOKEN first (generate one with: openssl rand -hex 24)}"
     healthcheck:
       # Alpine includes wget by default, making it ideal for the health check probe.
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8090/healthz || exit 1"]

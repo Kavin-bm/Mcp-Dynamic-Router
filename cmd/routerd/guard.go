@@ -21,6 +21,9 @@ func guard(next http.Handler, listen, token string, origins []string) (http.Hand
 		trusted[origin] = true
 	}
 	localOnly := isLoopback(listen)
+	if !localOnly && token == "" {
+		return nil, fmt.Errorf("refusing to listen on %q without a bearer token; set ROUTERD_TOKEN", listen)
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// DNS rebinding: a page can point its own domain at 127.0.0.1, and the
@@ -31,7 +34,11 @@ func guard(next http.Handler, listen, token string, origins []string) (http.Hand
 			writeError(w, http.StatusForbidden, fmt.Errorf("host %q is not allowed; set ROUTERD_TOKEN to use routerd under another name", r.Host))
 			return
 		}
-		if origin := r.Header.Get("Origin"); trusted[origin] {
+		if origin := r.Header.Get("Origin"); origin != "" {
+			if !trusted[origin] {
+				writeError(w, http.StatusForbidden, fmt.Errorf("origin %q is not allowed; start routerd with -allow-origin to let this page in", origin))
+				return
+			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
