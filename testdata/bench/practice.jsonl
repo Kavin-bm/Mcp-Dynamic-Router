@@ -1,0 +1,180 @@
+{"utterance": "what exactly did the lawyer say in that mail", "expected_tool": "email.get_emails_content", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "we merged our two households last month and its been chaos", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "search my projects folder for files named *.env", "expected_tool": "filesystem.search_files", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "one sec, someone's at the door", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "whats sitting in /opt/tools", "expected_tool": "filesystem.list_directory", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "in config.yaml change the port from 8080 to 9090", "expected_tool": "filesystem.edit_file", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "run a select query for all users created last week in the database", "expected_tool": "sqlite.read_query", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "what did Sam say about the release", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["slack.slack_get_channel_history", "email.list_emails_metadata", "obsidian.obsidian_simple_search"], "kind": "ambiguous"}
+{"utterance": "why are latitude and longitude measured in degrees", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "what makes a good bug report", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "merge pull request 42 in acme/api", "expected_tool": "github.merge_pull_request", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "read the file /tmp/server.log", "expected_tool": "filesystem.read_text_file", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "look in Downloads for any jpg and png files", "expected_tool": "filesystem.search_files", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "anything on for me this evening", "expected_tool": "google_calendar.list-events", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "what's a symlink", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "are you a real person", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "how warm is it inside the nursery", "expected_tool": "home_assistant.get_entity", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "i'm so bored", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "set the thermostat to 22 degrees", "expected_tool": "home_assistant.call_service_tool", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "click the Sign in button", "expected_tool": "playwright.browser_click", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "ok cool", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "what is inbox zero", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "list everything in my obsidian vault", "expected_tool": "obsidian.obsidian_list_files_in_vault", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "its too dark in the study, do something", "expected_tool": "home_assistant.entity_action", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "remind me about the report on friday", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["google_calendar.create-event", "obsidian.obsidian_append_content"], "kind": "ambiguous"}
+{"utterance": "lol that's hilarious", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "archive the project", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["email.archive_emails", "filesystem.move_file"], "kind": "ambiguous"}
+{"utterance": "anything new in my inbox", "expected_tool": "email.list_emails_metadata", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "bump every premium customer's credit by 100 in the database", "expected_tool": "sqlite.write_query", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "is it better to organise folders by date or by project", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "what's the point of a draft PR", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "search my notes for \"supply and demand\"", "expected_tool": "obsidian.obsidian_simple_search", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "any weather alerts for TX", "expected_tool": "weather.get_alerts", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "coffee shops near me", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["brave_search.brave_local_search", "google_maps.maps_search_places"], "kind": "ambiguous"}
+{"utterance": "file the flight confirmation under Travel", "expected_tool": "email.move_emails", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "go back to the previous page", "expected_tool": "playwright.browser_navigate_back", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "what causes thunderstorms", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "find anything about the Henderson contract", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["filesystem.search_files", "obsidian.obsidian_simple_search", "email.list_emails_metadata", "brave_search.brave_web_search", "google_calendar.search-events"], "kind": "ambiguous"}
+{"utterance": "whats this song called thats playing", "expected_tool": "spotify.SpotifyPlayback", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "transfer 2000 rupees to Vikram", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "what's the zettelkasten method", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "delete that spam email", "expected_tool": "email.delete_emails", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "how do I get from here to Lalbagh", "expected_tool": "google_maps.maps_directions", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "stick a little party popper on what Sam just wrote", "expected_tool": "slack.slack_add_reaction", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "i want somewhere to put the holiday pics, set up Pictures/goa", "expected_tool": "filesystem.create_directory", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "uh remind the whole team theres an all hands on the 12th at ten put it in the diary", "expected_tool": "google_calendar.create-event", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "create a table for pets with name, age and breed columns", "expected_tool": "sqlite.create_table", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "will it be chilly in Boston this weekend", "expected_tool": "weather.get_forecast", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "open a new browser tab", "expected_tool": "playwright.browser_tabs", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "get the coordinates for 221B Baker Street", "expected_tool": "google_maps.maps_geocode", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "explain SQL joins like i'm new to it", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "show the temperature history of the bedroom sensor for the last 24 hours", "expected_tool": "home_assistant.get_history", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "how does git branching work", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "pause the music", "expected_tool": "spotify.SpotifyPlayback", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "use brave local search to find plumbers in Indiranagar", "expected_tool": "brave_search.brave_local_search", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "my inbox is a nightmare honestly", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "select the name and email and signup date of every customer from the db", "expected_tool": "sqlite.read_query", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "what is home assistant", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "text dad that i'm running late, normal sms", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "post in #ops that the database and the cache are both back up", "expected_tool": "slack.slack_post_message", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "is the front door locked right now", "expected_tool": "home_assistant.get_entity", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "never mind, forget it", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "add it to my list", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["spotify.SpotifyPlaylist", "spotify.SpotifyQueue", "obsidian.obsidian_append_content"], "kind": "ambiguous"}
+{"utterance": "get me Kavya's details", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["slack.slack_get_user_profile", "email.list_emails_metadata", "sqlite.read_query", "obsidian.obsidian_simple_search"], "kind": "ambiguous"}
+{"utterance": "whats inside the Dockerfile on the main branch of acme/api", "expected_tool": "github.get_file_contents", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "can you hear me", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "that's not what i meant but whatever", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "archive the newsletter emails", "expected_tool": "email.archive_emails", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "create a new playlist called road trip", "expected_tool": "spotify.SpotifyPlaylist", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "send \"fish and chips friday, who's in and who's out\" to the lunch channel", "expected_tool": "slack.slack_post_message", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "pencil in lunch with Arjun next tuesday at one", "expected_tool": "google_calendar.create-event", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "send an email to priya@example.com saying the build is green", "expected_tool": "email.send_email", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "open the door thing on the page or whatever", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["playwright.browser_click", "home_assistant.call_service_tool"], "kind": "ambiguous"}
+{"utterance": "did i leave the geyser running", "expected_tool": "home_assistant.get_entity", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "google whether the visa rules for japan changed", "expected_tool": "brave_search.brave_web_search", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "i need the lat long for the Mysore Palace", "expected_tool": "google_maps.maps_geocode", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "is the meeting room free", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["google_calendar.get-freebusy", "home_assistant.get_entity"], "kind": "ambiguous"}
+{"utterance": "how big is /var/data/dump.sql and when was it last modified", "expected_tool": "filesystem.get_file_info", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "push the standup back by fifteen minutes", "expected_tool": "google_calendar.update-event", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "create a folder called invoices inside Documents", "expected_tool": "filesystem.create_directory", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "how long to get to the airport", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["google_maps.maps_distance_matrix", "google_maps.maps_directions"], "kind": "ambiguous"}
+{"utterance": "schedule dinner with Amit, Sana and Joe on Friday at 8", "expected_tool": "google_calendar.create-event", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "take a screenshot of this page", "expected_tool": "playwright.browser_take_screenshot", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "ugh what a long day", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "put \"review budget and hiring plan\" on my calendar for monday 11am", "expected_tool": "google_calendar.create-event", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "tell the marketing folks in their channel that the launch slipped to Monday", "expected_tool": "slack.slack_post_message", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "will it take longer to drive to Whitefield or to Electronic City from the office", "expected_tool": "google_maps.maps_distance_matrix", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "save a draft email to the landlord about the leaking tap but don't send it", "expected_tool": "email.save_draft", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "hit the big green checkout thing", "expected_tool": "playwright.browser_click", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "stick these two tracks into my gym mix", "expected_tool": "spotify.SpotifyPlaylist", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "why do emails end up in spam", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "i can't believe it's already friday", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "send Priya the update", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["slack.slack_post_message", "email.send_email"], "kind": "ambiguous"}
+{"utterance": "rename draft_v2.docx to final.docx", "expected_tool": "filesystem.move_file", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "happy new year!", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "block two hours for deep work tomorrow morning", "expected_tool": "google_calendar.create-event", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "find me some recent articles on solid state batteries", "expected_tool": "brave_search.brave_web_search", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "move it to next week", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["google_calendar.update-event", "email.move_emails", "filesystem.move_file"], "kind": "ambiguous"}
+{"utterance": "what's the travel time from Pune to Mumbai by car", "expected_tool": "google_maps.maps_distance_matrix", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "what's my bank balance", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "nah wrong one, previous page please", "expected_tool": "playwright.browser_navigate_back", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "raise a PR titled tidy up logging and metrics from cleanup into main", "expected_tool": "github.create_pull_request", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "make a fresh note called Meeting 5 Jan with the agenda in it", "expected_tool": "obsidian.obsidian_put_content", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "check the status of the login thing", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["github.list_issues", "github.list_pull_requests", "home_assistant.get_entity", "slack.slack_get_channel_history"], "kind": "ambiguous"}
+{"utterance": "close it", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["playwright.browser_tabs", "home_assistant.call_service_tool"], "kind": "ambiguous"}
+{"utterance": "jot down in my journal note that i slept badly", "expected_tool": "obsidian.obsidian_append_content", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "throw an eyes emoji on that last one from ops", "expected_tool": "slack.slack_add_reaction", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "list everything", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["filesystem.list_directory", "obsidian.obsidian_list_files_in_vault", "home_assistant.list_entities", "sqlite.list_tables", "slack.slack_list_channels"], "kind": "ambiguous"}
+{"utterance": "cancel my netflix subscription", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "is it rude to reply in a thread instead of the channel", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "pay my electricity bill", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "update the firmware on my graphics card", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "how many orders came in over 500 rupees yesterday, check the db", "expected_tool": "sqlite.read_query", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "send a fax to the clinic", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "set a timer for ten minutes", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "look up the Eiffel Tower", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["brave_search.brave_web_search", "google_maps.maps_search_places", "google_maps.maps_geocode"], "kind": "ambiguous"}
+{"utterance": "clean up the old stuff", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["email.delete_emails", "email.archive_emails", "filesystem.move_file", "obsidian.obsidian_delete_file", "sqlite.write_query"], "kind": "ambiguous"}
+{"utterance": "hmm let me think about it", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "unsubscribe me from my mobile carrier", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "you know what, you're pretty good at this", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "whats the phone number for Apollo clinic", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["brave_search.brave_local_search", "google_maps.maps_search_places", "google_maps.maps_place_details", "brave_search.brave_web_search"], "kind": "ambiguous"}
+{"utterance": "what changed recently", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["obsidian.obsidian_get_recent_changes", "github.list_commits"], "kind": "ambiguous"}
+{"utterance": "how does a smart thermostat save energy", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "did i ever write anything about sourdough in my second brain", "expected_tool": "obsidian.obsidian_simple_search", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "search spotify for songs by Arijit Singh", "expected_tool": "spotify.SpotifySearch", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "when was budget.xlsx on my desktop last touched", "expected_tool": "filesystem.get_file_info", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "renew my passport application", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "order me a large pepperoni pizza", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "accept the invite for the quarterly planning meeting", "expected_tool": "google_calendar.respond-to-event", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "what stuff happens on its own in my house", "expected_tool": "home_assistant.list_automations", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "add milk to my list", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["obsidian.obsidian_append_content", "filesystem.edit_file"], "kind": "ambiguous"}
+{"utterance": "show me mails from Rohit and Sunita about the lease and deposit", "expected_tool": "email.list_emails_metadata", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "append \"call the bank\" to my todo note", "expected_tool": "obsidian.obsidian_append_content", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "post a photo to my instagram story", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "rename the folder \"bits and bobs\" to misc", "expected_tool": "filesystem.move_file", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "reply in that slack thread saying I'll take it", "expected_tool": "slack.slack_reply_to_thread", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "switch over to the second tab", "expected_tool": "playwright.browser_tabs", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "convert this video to a gif", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "stop", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["spotify.SpotifyPlayback", "home_assistant.entity_action"], "kind": "ambiguous"}
+{"utterance": "play something new or find me new stuff", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["spotify.SpotifyPlayback", "spotify.SpotifySearch"], "kind": "ambiguous"}
+{"utterance": "when did the garage door open last night", "expected_tool": "home_assistant.get_history", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "no no that's fine, leave it", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "tell the reporter on ticket 55 in acme/api that we cant reproduce it", "expected_tool": "github.add_issue_comment", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "look up who won the cricket last night", "expected_tool": "brave_search.brave_web_search", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "what's a headless browser", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "show me the recent messages in #general", "expected_tool": "slack.slack_get_channel_history", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "set up somewhere in the db to store feedback with an id, rating and comment", "expected_tool": "sqlite.create_table", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "how does spotify pick recommendations", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "show me the emails from finance this week", "expected_tool": "email.list_emails_metadata", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "when are Kiran, Leela and Tom all free on wednesday", "expected_tool": "google_calendar.get-freebusy", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "what does a 40 percent chance of rain actually mean", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "how many steps have i walked today", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "find a pharmacy that's open now", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["brave_search.brave_local_search", "google_maps.maps_search_places"], "kind": "ambiguous"}
+{"utterance": "make the hallway bulb a warm orange at thirty percent", "expected_tool": "home_assistant.call_service_tool", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "write a new file notes.txt on the desktop with the text hello world", "expected_tool": "filesystem.write_file", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "which rooms can I join in our chat workspace", "expected_tool": "slack.slack_list_channels", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "how far apart are Chennai and Bangalore by road", "expected_tool": "google_maps.maps_distance_matrix", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "is there an open source project that does pdf to markdown", "expected_tool": "github.search_repositories", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "fold the laundry for me", "expected_tool": "", "expected_decision": "no_tool", "kind": "unsupported"}
+{"utterance": "how do file permissions work on linux", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "make a new branch called hotfix-timeout in the acme/api repo", "expected_tool": "github.create_branch", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "find Simon and Garfunkel on spotify", "expected_tool": "spotify.SpotifySearch", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "we should track the flaky test somewhere in the sdk repo, make a ticket", "expected_tool": "github.create_issue", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "wait what did i just say", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "are smart locks actually secure", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "how does GPS work out where you are", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "how should I word an out of office message", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "is obsidian better than notion for notes", "expected_tool": "", "expected_decision": "no_tool", "kind": "topic"}
+{"utterance": "thanks, that was super helpful", "expected_tool": "", "expected_decision": "no_tool", "kind": "chitchat"}
+{"utterance": "switch the porch lamp off", "expected_tool": "home_assistant.entity_action", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "list all the sensors in home assistant", "expected_tool": "home_assistant.list_entities", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "when did I last have a one on one with Manoj", "expected_tool": "google_calendar.search-events", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "can you sort out the invite from Tom", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["google_calendar.respond-to-event", "google_calendar.update-event", "email.get_emails_content"], "kind": "ambiguous"}
+{"utterance": "list the files in my Downloads directory", "expected_tool": "filesystem.list_directory", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "clear those old threads out of my inbox but keep them", "expected_tool": "email.archive_emails", "expected_decision": "selected", "kind": "paraphrase"}
+{"utterance": "turn it off", "expected_tool": "", "expected_decision": "clarify", "acceptable": ["home_assistant.entity_action", "spotify.SpotifyPlayback"], "kind": "ambiguous"}
+{"utterance": "make a playlist named chill and focus", "expected_tool": "spotify.SpotifyPlaylist", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "post \"standup in five\" in the #eng slack channel", "expected_tool": "slack.slack_post_message", "expected_decision": "selected", "kind": "direct"}
+{"utterance": "search online for the difference in price between cats and dogs insurance", "expected_tool": "brave_search.brave_web_search", "expected_decision": "selected", "kind": "and-list"}
+{"utterance": "who changed what lately in the sdk repo", "expected_tool": "github.list_commits", "expected_decision": "selected", "kind": "paraphrase"}
