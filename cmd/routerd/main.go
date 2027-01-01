@@ -94,38 +94,43 @@ func main() {
 		fmt.Println(version)
 		return
 	}
+	if err := run(*listen, *mcpConfig, *ollamaURL, *embeddingModel, *selectorModel, *allowOrigin, *tracing); err != nil {
+		log.Fatal(err)
+	}
+}
 
-	options := dynamicrouter.Options{MCPConfigPath: *mcpConfig, RouterConfig: router.DefaultConfig()}
-	if *tracing || telemetry.Enabled() {
+// run returns instead of exiting, so that its deferred calls stop the MCP servers.
+func run(listen, mcpConfig, ollamaURL, embeddingModel, selectorModel, allowOrigin string, tracing bool) error {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // closing the terminal, unless started with nohup
+		signals = append(signals, syscall.SIGHUP)
+	}
+	running, stopRunning := signal.NotifyContext(context.Background(), signals...)
+	defer stopRunning()
+
+	options := dynamicrouter.Options{MCPConfigPath: mcpConfig, RouterConfig: router.DefaultConfig()}
+	if tracing || telemetry.Enabled() {
 		options.RouterConfig.TracingEnabled = true
 		shutdownTracing, err := telemetry.Setup(context.Background())
 		if err != nil {
-			log.Fatalf("tracing: %v", err)
+			return fmt.Errorf("tracing: %w", err)
 		}
 		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			if err := shutdownTracing(ctx); err != nil {
 				log.Printf("tracing shutdown: %v", err)
 			}
 		}()
 	}
-	if *embeddingModel != "" {
-		options.Embedder = &embedding.Ollama{BaseURL: *ollamaURL, Model: *embeddingModel}
+	if embeddingModel != "" {
+		options.Embedder = &embedding.Ollama{BaseURL: ollamaURL, Model: embeddingModel}
 	}
-	if *selectorModel != "" {
-		options.Reranker = &selector.Ollama{BaseURL: *ollamaURL, Model: *selectorModel}
+	if selectorModel != "" {
+		options.Reranker = &selector.Ollama{BaseURL: ollamaURL, Model: selectorModel}
 	}
 	app := dynamicrouter.New(options)
 	defer app.Close()
-
-	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 30*time.Second)
-	report, err := app.Start(startupCtx)
-	cancelStartup()
-	if err != nil {
-		log.Fatal(err)
-	}
-	log.Printf("MCP servers connected=%v failed=%v", report.Connected, report.Failed)
 
 	handler := newAPI(app)
 	handler.tracing = options.RouterConfig.TracingEnabled
@@ -139,12 +144,20 @@ func main() {
 	mux.HandleFunc("POST /v1/execute", handler.execute)
 
 	token := os.Getenv("ROUTERD_TOKEN")
-	guarded, err := guard(mux, *listen, token, splitList(*allowOrigin))
+	guarded, err := guard(mux, listen, token, splitList(allowOrigin))
 	if err != nil {
-		log.Fatal(err)
+		return err // before any MCP server is started
 	}
+
+	// Start limits connecting and building the index itself.
+	report, err := app.Start(running)
+	if err != nil {
+		return err
+	}
+	log.Printf("MCP servers connected=%v failed=%v", report.Connected, report.Failed)
+
 	server := &http.Server{
-		Addr:              *listen,
+		Addr:              listen,
 		Handler:           guarded,
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -152,21 +165,21 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
-		log.Printf("routerd listening on http://%s", *listen)
+		log.Printf("routerd listening on http://%s", listen)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("HTTP server failed: %v", err)
 		}
 	}()
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
-	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	<-running.Done()
+	// Calls that are still running after this get cancelled by app.Close.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
 	defer cancelShutdown()
 	handler.close()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Printf("HTTP shutdown: %v", err)
 	}
+	return nil
 }
 
 func (a *api) health(response http.ResponseWriter, _ *http.Request) {
@@ -347,6 +360,8 @@ func (a *api) execute(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 
+	// A tool may take longer than the server's WriteTimeout.
+	_ = http.NewResponseController(response).SetWriteDeadline(time.Time{})
 	result, err := a.app.Call(request.Context(), tool, input.Arguments)
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, err)
