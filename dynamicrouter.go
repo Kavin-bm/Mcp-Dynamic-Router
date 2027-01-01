@@ -66,7 +66,10 @@ func (a *App) NewStream(options streamrag.Options, hooks streamrag.Hooks) *strea
 
 func (a *App) ConnectedServers() []string { return a.MCP.ConnectedServers() }
 
-func (a *App) Close() error { return a.MCP.Close() }
+func (a *App) Close() error {
+	_ = a.Router.Close()
+	return a.MCP.Close()
+}
 
 // ==========================================
 // Fluent Builder Pattern Implementations
@@ -132,6 +135,11 @@ func (b *AppBuilder) WithTracing(enabled bool) *AppBuilder {
 
 func (b *AppBuilder) WithMinConfidence(confidence float64) *AppBuilder {
 	b.routerConfig.MinConfidence = confidence
+	return b
+}
+
+func (b *AppBuilder) WithMinClarify(clarify float64) *AppBuilder {
+	b.routerConfig.MinClarify = clarify
 	return b
 }
 

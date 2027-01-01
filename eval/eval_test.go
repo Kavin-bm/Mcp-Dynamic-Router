@@ -102,6 +102,44 @@ func TestEvaluateReportsMissesAndAbstentions(t *testing.T) {
 	}
 }
 
+func TestEvaluateAcceptableAndWrongActions(t *testing.T) {
+	engine := scriptRouter{results: []router.RouteResult{
+		{
+			Decision:   router.DecisionClarify,
+			Candidates: []router.Candidate{{Tool: router.Tool{ID: "email.send_email"}, Rank: 1}},
+		},
+		{
+			Decision:   router.DecisionSelected,
+			Candidates: []router.Candidate{{Tool: router.Tool{ID: "slack.slack_post_message"}, Rank: 1}},
+		},
+		{
+			Decision:   router.DecisionSelected,
+			Candidates: []router.Candidate{{Tool: router.Tool{ID: "weather.get_forecast"}, Rank: 1}},
+		},
+		{
+			Decision:   router.DecisionSelected,
+			Candidates: []router.Candidate{{Tool: router.Tool{ID: "email.delete_emails"}, Rank: 1}},
+		},
+	}}
+	cases := []Case{
+		{Utterance: "send Priya the update", ExpectedDecision: "clarify", Acceptable: []string{"slack.slack_post_message", "email.send_email"}},
+		{Utterance: "send Priya the update", ExpectedDecision: "clarify", Acceptable: []string{"slack.slack_post_message", "email.send_email"}},
+		{Utterance: "send Priya the update", ExpectedDecision: "clarify", Acceptable: []string{"slack.slack_post_message", "email.send_email"}},
+		{Utterance: "hello", ExpectedDecision: "no_tool"},
+	}
+	summary, err := Evaluate(context.Background(), &engine, cases, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Case 1: clarify passes, not an action.
+	// Case 2: selected acceptable tool -> right action, decision mismatch failure.
+	// Case 3: selected unacceptable tool -> wrong action, decision mismatch failure.
+	// Case 4: selected on no_tool -> wrong action, expected no_tool failure.
+	if summary.RightActions != 1 || summary.WrongActions != 2 || summary.FalseRoutes != 1 || len(summary.Failures) != 3 {
+		t.Fatalf("unexpected summary: %+v", summary)
+	}
+}
+
 func TestLoadCasesFormats(t *testing.T) {
 	dir := t.TempDir()
 	jsonl := filepath.Join(dir, "cases.jsonl")

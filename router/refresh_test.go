@@ -8,13 +8,16 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type toggleEmbedder struct {
-	down atomic.Bool
+	down  atomic.Bool
+	calls atomic.Int32
 }
 
 func (e *toggleEmbedder) Embed(_ context.Context, texts []string) ([][]float32, error) {
+	e.calls.Add(1)
 	if e.down.Load() {
 		return nil, errors.New("embedder unavailable")
 	}
@@ -53,6 +56,7 @@ func TestRefreshFallsBackToLexicalWhenEmbedderDown(t *testing.T) {
 
 	embedder := &toggleEmbedder{}
 	r := New(registry, embedder, DefaultConfig())
+	defer r.Close()
 	if err := r.Refresh(ctx); err != nil {
 		t.Fatalf("initial Refresh failed: %v", err)
 	}
@@ -192,5 +196,83 @@ func TestSlowOlderRefreshDoesNotOverwriteNewerIndex(t *testing.T) {
 		if c.Tool.Server == "weather" {
 			t.Fatalf("slow older Refresh restored removed tool %s", c.Tool.ID)
 		}
+	}
+}
+
+func TestEmbedderOutageRecoversOnTimerAndStopsOnClose(t *testing.T) {
+	ctx := context.Background()
+	registry := NewRegistry()
+	if err := registry.ReplaceServer("weather", []Tool{{
+		ID:          "weather.forecast",
+		Server:      "weather",
+		Domain:      "weather",
+		Name:        "forecast",
+		Description: "Get weather forecast for a city",
+		InputSchema: json.RawMessage(`{"type":"object"}`),
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	embedder := &toggleEmbedder{}
+	embedder.down.Store(true)
+	cfg := DefaultConfig()
+	cfg.BM25FastPath = -1
+	cfg.RouteCacheTTL = 5 * time.Second
+	r := New(registry, embedder, cfg)
+	r.retryInterval = 20 * time.Millisecond
+	defer r.Close()
+
+	if err := r.Refresh(ctx); err != nil {
+		t.Fatalf("Refresh with down embedder failed: %v", err)
+	}
+	res, err := r.Route(ctx, RouteRequest{Utterance: "weather forecast", Final: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Trace.UsedEmbeddings {
+		t.Fatal("expected UsedEmbeddings=false during outage")
+	}
+
+	// Bring the embedder back; retry timer should recover vectors and stop.
+	embedder.down.Store(false)
+	deadline := time.Now().Add(2 * time.Second)
+	recovered := false
+	for time.Now().Before(deadline) {
+		res, err = r.Route(ctx, RouteRequest{Utterance: "weather forecast", Final: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Trace.UsedEmbeddings {
+			recovered = true
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if !recovered {
+		t.Fatal("expected embedder retry timer to recover embeddings")
+	}
+
+	// Wait briefly and confirm the retry loop exited once embeddings recovered.
+	time.Sleep(60 * time.Millisecond)
+	callsAfterRecovery := embedder.calls.Load()
+	time.Sleep(60 * time.Millisecond)
+	if got := embedder.calls.Load(); got != callsAfterRecovery {
+		t.Fatalf("retry loop kept calling Embed after recovery: %d -> %d", callsAfterRecovery, got)
+	}
+
+	// Also verify Close stops an active outage retry loop cleanly.
+	embedder.down.Store(true)
+	r2 := New(registry, embedder, cfg)
+	r2.retryInterval = 20 * time.Millisecond
+	if err := r2.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r2.Close(); err != nil {
+		t.Fatal(err)
+	}
+	callsAtClose := embedder.calls.Load()
+	time.Sleep(60 * time.Millisecond)
+	if got := embedder.calls.Load(); got != callsAtClose {
+		t.Fatalf("retry loop kept calling Embed after Close: %d -> %d", callsAtClose, got)
 	}
 }

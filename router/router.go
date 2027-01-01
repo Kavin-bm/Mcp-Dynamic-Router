@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -36,20 +37,28 @@ type routeCacheEntry struct {
 	expiresAt time.Time
 }
 
+const defaultEmbedRetryInterval = 30 * time.Second
+
 // Router is safe for concurrent Route calls. Refresh creates a new immutable
 // index and swaps it in only after compilation succeeds.
 type Router struct {
-	registry     *Registry
-	embedder     Embedder
-	reranker     Reranker
-	cfg          Config
-	mu           sync.RWMutex
-	index        *compiledIndex
-	sf           singleflight.Group
-	embedCache   map[string][]float32
-	cacheMu      sync.Mutex
-	routeCache   map[string]routeCacheEntry
-	routeCacheMu sync.RWMutex
+	registry      *Registry
+	embedder      Embedder
+	reranker      Reranker
+	cfg           Config
+	mu            sync.RWMutex
+	index         *compiledIndex
+	sf            singleflight.Group
+	embedCache    map[string][]float32
+	cacheMu       sync.Mutex
+	routeCache    map[string]routeCacheEntry
+	routeCacheMu  sync.RWMutex
+	retryInterval time.Duration
+	retryMu       sync.Mutex
+	retryRunning  bool
+	retryClosed   bool
+	retryCancel   context.CancelFunc
+	retryWait     sync.WaitGroup
 }
 
 func New(registry *Registry, embedder Embedder, cfg Config, options ...Option) *Router {
@@ -71,6 +80,14 @@ func New(registry *Registry, embedder Embedder, cfg Config, options ...Option) *
 	} else if cfg.MinConfidence < 0 {
 		cfg.MinConfidence = 0
 	}
+	if cfg.MinClarify == 0 {
+		cfg.MinClarify = defaults.MinClarify
+	} else if cfg.MinClarify < 0 {
+		cfg.MinClarify = 0
+	}
+	if cfg.MinClarify > cfg.MinConfidence {
+		cfg.MinClarify = cfg.MinConfidence
+	}
 	if cfg.MinMargin == 0 {
 		cfg.MinMargin = defaults.MinMargin
 	} else if cfg.MinMargin < 0 {
@@ -86,21 +103,46 @@ func New(registry *Registry, embedder Embedder, cfg Config, options ...Option) *
 	} else if cfg.BM25FastPath < 0 {
 		cfg.BM25FastPath = 0
 	}
+	if cfg.CosineFloor == 0 {
+		cfg.CosineFloor = defaults.CosineFloor
+	} else if cfg.CosineFloor < 0 {
+		cfg.CosineFloor = 0
+	}
+	if cfg.CosineCeiling == 0 {
+		cfg.CosineCeiling = defaults.CosineCeiling
+	}
+	if cfg.CosineCeiling <= cfg.CosineFloor {
+		cfg.CosineCeiling = math.Max(cfg.CosineFloor+0.01, defaults.CosineCeiling)
+	}
 	if cfg.RouteCacheTTL == 0 {
 		cfg.RouteCacheTTL = defaults.RouteCacheTTL
 	}
 	result := &Router{
-		registry:   registry,
-		embedder:   embedder,
-		cfg:        cfg,
-		embedCache: make(map[string][]float32),
-		routeCache: make(map[string]routeCacheEntry),
+		registry:      registry,
+		embedder:      embedder,
+		cfg:           cfg,
+		embedCache:    make(map[string][]float32),
+		routeCache:    make(map[string]routeCacheEntry),
+		retryInterval: defaultEmbedRetryInterval,
 	}
 	for _, option := range options {
 		option(result)
 	}
 	result.loadEmbeddingCache()
 	return result
+}
+
+// Close stops any background embedder retry timer and waits for it to exit.
+func (r *Router) Close() error {
+	r.retryMu.Lock()
+	r.retryClosed = true
+	cancel := r.retryCancel
+	r.retryMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	r.retryWait.Wait()
+	return nil
 }
 
 type Option func(*Router)
@@ -126,22 +168,25 @@ func (r *Router) Refresh(ctx context.Context) error {
 	sfKey := fmt.Sprintf("refresh-v%d", snapshot.Version)
 	_, err, _ := r.sf.Do(sfKey, func() (any, error) {
 		index := &compiledIndex{version: snapshot.Version, tools: snapshot.Tools, domainTools: make(map[string][]int)}
+		lexicalToolDocs := make([]string, 0, len(snapshot.Tools))
 		domainDocuments := make(map[string][]string)
 		for toolIndex, tool := range snapshot.Tools {
 			domain := ExtractDomain(tool)
 			index.domainTools[domain] = append(index.domainTools[domain], toolIndex)
-			document := tool.Name + " " + tool.Description
-			index.toolDocuments = append(index.toolDocuments, document)
-			domainDocuments[domain] = append(domainDocuments[domain], document)
+			embedDoc := buildToolDocument(tool, domain, 1)
+			lexicalDoc := buildToolDocument(tool, domain, 2)
+			index.toolDocuments = append(index.toolDocuments, embedDoc)
+			lexicalToolDocs = append(lexicalToolDocs, lexicalDoc)
+			domainDocuments[domain] = append(domainDocuments[domain], embedDoc)
 		}
 		for domain := range domainDocuments {
 			index.domains = append(index.domains, domain)
 		}
 		sort.Strings(index.domains)
 		for _, domain := range index.domains {
-			index.domainDocs = append(index.domainDocs, domain+" "+strings.Join(domainDocuments[domain], " "))
+			index.domainDocs = append(index.domainDocs, splitIdentifier(domain)+" "+strings.Join(domainDocuments[domain], " "))
 		}
-		index.toolLexical = newLexicalIndex(index.toolDocuments)
+		index.toolLexical = newLexicalIndex(lexicalToolDocs)
 		index.domainLexical = newLexicalIndex(index.domainDocs)
 
 		if r.embedder != nil && len(index.toolDocuments) > 0 {
@@ -161,13 +206,78 @@ func (r *Router) Refresh(ctx context.Context) error {
 		if stale {
 			return nil, nil
 		}
+		r.clearRouteCache()
 
 		if r.embedder != nil && (len(index.toolDocuments) == 0 || index.toolVectors != nil) {
 			r.pruneEmbeddingCache(index)
+			r.cancelRetryLoop()
+		} else if r.embedder != nil && len(index.toolDocuments) > 0 && index.toolVectors == nil {
+			r.ensureRetryLoop()
 		}
 		return nil, nil
 	})
 	return err
+}
+
+func (r *Router) needsEmbeddingRetry() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.embedder != nil && r.index != nil && len(r.index.toolDocuments) > 0 && r.index.toolVectors == nil
+}
+
+func (r *Router) cancelRetryLoop() {
+	r.retryMu.Lock()
+	cancel := r.retryCancel
+	r.retryMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (r *Router) ensureRetryLoop() {
+	r.retryMu.Lock()
+	if r.retryClosed || r.retryRunning {
+		r.retryMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.retryRunning = true
+	r.retryCancel = cancel
+	interval := r.retryInterval
+	if interval <= 0 {
+		interval = defaultEmbedRetryInterval
+	}
+	r.retryWait.Add(1)
+	r.retryMu.Unlock()
+
+	go func() {
+		defer r.retryWait.Done()
+		defer func() {
+			r.retryMu.Lock()
+			r.retryRunning = false
+			r.retryCancel = nil
+			r.retryMu.Unlock()
+			cancel()
+		}()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if !r.needsEmbeddingRetry() {
+					return
+				}
+				attemptCtx, attemptCancel := context.WithTimeout(ctx, 10*time.Second)
+				_ = r.Refresh(attemptCtx)
+				attemptCancel()
+				if !r.needsEmbeddingRetry() {
+					return
+				}
+			}
+		}
+	}()
 }
 
 func (r *Router) populateEmbeddings(ctx context.Context, index *compiledIndex) error {
@@ -239,7 +349,7 @@ func (r *Router) Route(ctx context.Context, request RouteRequest) (result RouteR
 	setStageAttrs(cacheSpan, attribute.Bool(attrCacheHit, false))
 	finishSpan(cacheSpan, nil)
 
-	fragments := splitIntents(request.Utterance)
+	fragments, usedBareAnd := splitIntentsWithKind(request.Utterance)
 	if len(fragments) <= 1 {
 		result, err = r.routeSingle(ctx, request)
 		if err != nil {
@@ -290,6 +400,16 @@ func (r *Router) Route(ctx context.Context, request RouteRequest) (result RouteR
 		}
 		results[job.index] = job.result
 	}
+	if usedBareAnd && !allRequestsSelected(results) {
+		result, err = r.routeSingle(ctx, request)
+		if err != nil {
+			return RouteResult{}, err
+		}
+		if result.Decision != DecisionNoTool && r.cfg.RouteCacheTTL > 0 {
+			r.writeRouteCache(query, contextStr, result, r.cfg.RouteCacheTTL)
+		}
+		return result, nil
+	}
 	_, mergeSpan := r.startStage(ctx, spanMerge, attribute.Int("router.fragment_count", len(results)))
 	merged := mergeRouteResults(results)
 	annotateResult(mergeSpan, merged)
@@ -319,32 +439,31 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 		return result, nil
 	}
 
-	// Try BM25 Fast-Path
+	// Try BM25 Fast-Path on absolute [0, 1] query-coverage scores.
 	if r.cfg.BM25FastPath > 0 {
 		toolLexicalScores := index.toolLexical.scores(query)
-		bestIdx := -1
-		bestScore := -1.0
-		for idx, score := range toolLexicalScores {
-			if score > bestScore {
-				bestScore = score
-				bestIdx = idx
-			}
+		bestIdx, bestScore, secondScore := topTwoScores(toolLexicalScores)
+		margin := bestScore - secondScore
+		if bestIdx == -1 {
+			margin = 0
+		} else if len(toolLexicalScores) == 1 {
+			margin = bestScore
 		}
 
 		_, fastSpan := r.startStage(ctx, spanFastPath, attribute.Float64("router.bm25_threshold", r.cfg.BM25FastPath))
-		if bestIdx != -1 && bestScore >= r.cfg.BM25FastPath {
+		if bestIdx != -1 && bestScore >= r.cfg.BM25FastPath && bestScore >= r.cfg.MinConfidence && margin >= r.cfg.MinMargin && !isTopicQuestion(request.Utterance) {
 			bestTool := index.tools[bestIdx]
 			candidate := Candidate{
 				Tool:         bestTool,
-				Score:        1.0,
-				LexicalScore: 1.0,
+				Score:        bestScore,
+				LexicalScore: bestScore,
 				Rank:         1,
 			}
 			selectLatency := time.Since(started)
 			result := RouteResult{
 				Decision:   DecisionSelected,
-				Confidence: 1.0,
-				Margin:     1.0,
+				Confidence: bestScore,
+				Margin:     margin,
 				Candidates: []Candidate{candidate},
 				Reason:     fmt.Sprintf("fast-path: top candidate passed lexical BM25 threshold (score=%.2f >= %.2f)", bestScore, r.cfg.BM25FastPath),
 				Trace: Trace{
@@ -377,7 +496,7 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 
 	domainStarted := time.Now()
 	domainCtx, domainSpan := r.startStage(ctx, spanDomain)
-	domainLexical := normalizeScores(index.domainLexical.scores(query))
+	domainLexical := index.domainLexical.scores(query)
 	var embedSpan traceSpan
 	if r.embedder != nil && len(index.domainVectors) > 0 {
 		_, embedSpan = r.startStage(domainCtx, spanEmbed)
@@ -400,11 +519,11 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 	lexicalWeight, semanticWeight := r.weights(usedEmbeddings)
 	domainScores := fuse(domainLexical, domainSemantic, lexicalWeight, semanticWeight)
 	domainRanks := rankedIndices(domainScores)
-	toolLexical := normalizeScores(index.toolLexical.scores(query))
+	toolLexical := index.toolLexical.scores(query)
 	toolSemantic := make([]float64, len(index.tools))
 	if usedEmbeddings {
 		for toolIndex, vector := range index.toolVectors {
-			toolSemantic[toolIndex] = cosine01(queryVector, vector)
+			toolSemantic[toolIndex] = cosine01(queryVector, vector, r.cfg.CosineFloor, r.cfg.CosineCeiling)
 		}
 	}
 	preliminaryToolScores := fuse(toolLexical, toolSemantic, lexicalWeight, semanticWeight)
@@ -463,6 +582,21 @@ func (r *Router) routeSingle(ctx context.Context, request RouteRequest) (RouteRe
 	selectLatency := time.Since(selectStarted)
 
 	result := decide(candidates, r.cfg)
+	if isTopicQuestion(request.Utterance) {
+		switch result.Decision {
+		case DecisionSelected:
+			result.Decision = DecisionClarify
+			result.Reason = "conceptual question should not execute a tool without confirmation"
+			if len(result.Candidates) > 3 {
+				result.Candidates = result.Candidates[:3]
+			}
+		case DecisionClarify:
+			if result.Confidence < r.cfg.MinConfidence {
+				result.Decision = DecisionNoTool
+				result.Reason = "conceptual question is below the confidence threshold"
+			}
+		}
+	}
 	result.Trace = Trace{RegistryVersion: index.version, Domains: selectedDomains, DomainLatency: domainLatency, SelectLatency: selectLatency, TotalLatency: time.Since(started), UsedEmbeddings: usedEmbeddings, UsedReranker: usedReranker}
 	setStageAttrs(selectSpan, attribute.Bool("router.used_reranker", usedReranker), attribute.Bool("router.used_embeddings", usedEmbeddings))
 	annotateResult(selectSpan, result)
@@ -497,7 +631,7 @@ func (r *Router) semanticScores(ctx context.Context, query string, vectors [][]f
 	queryVector := val.([]float32)
 	scores := make([]float64, len(vectors))
 	for index, vector := range vectors {
-		scores[index] = cosine01(queryVector, vector)
+		scores[index] = cosine01(queryVector, vector, r.cfg.CosineFloor, r.cfg.CosineCeiling)
 	}
 	return scores, queryVector, true, nil
 }
@@ -629,9 +763,17 @@ func decide(candidates []Candidate, cfg Config) RouteResult {
 	}
 	result := RouteResult{Confidence: confidence, Margin: margin, Candidates: candidates}
 	switch {
+	case confidence < cfg.MinClarify:
+		result.Decision, result.Reason = DecisionNoTool, "top candidate is below the clarify threshold"
 	case confidence < cfg.MinConfidence:
-		result.Decision, result.Reason = DecisionNoTool, "top candidate is below the confidence threshold"
+		if len(result.Candidates) > 3 {
+			result.Candidates = result.Candidates[:3]
+		}
+		result.Decision, result.Reason = DecisionClarify, "top candidate is below the confidence threshold"
 	case margin < cfg.MinMargin:
+		if len(result.Candidates) > 3 {
+			result.Candidates = result.Candidates[:3]
+		}
 		result.Decision, result.Reason = DecisionClarify, "top candidates are too close to choose safely"
 	default:
 		result.Decision, result.Reason = DecisionSelected, "top candidate passed confidence and margin thresholds"
@@ -639,7 +781,25 @@ func decide(candidates []Candidate, cfg Config) RouteResult {
 	return result
 }
 
-func cosine01(left, right []float32) float64 {
+var topicQuestionPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)^why\s+(?:is|are|do|does|did|would|could|should)\b`),
+	regexp.MustCompile(`(?i)^(?:what(?:'s|s)?\s+(?:is|are)|what(?:'s|s))\s+an?\b`),
+	regexp.MustCompile(`(?i)^how\s+(?:does\b|do\b.*\bwork(?:s|ing)?(?:\b|$))`),
+	regexp.MustCompile(`(?i)^explain\b`),
+	regexp.MustCompile(`(?i)^(?:is|are)\b.*\bbetter\s+(?:than|to)\b`),
+}
+
+func isTopicQuestion(utterance string) bool {
+	trimmed := strings.TrimSpace(utterance)
+	for _, re := range topicQuestionPatterns {
+		if re.MatchString(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+func cosine01(left, right []float32, floor, ceiling float64) float64 {
 	if len(left) == 0 || len(left) != len(right) {
 		return 0
 	}
@@ -653,40 +813,125 @@ func cosine01(left, right []float32) float64 {
 		return 0
 	}
 	cosine := dot / math.Sqrt(leftNorm*rightNorm)
-	return math.Max(0, math.Min(1, (cosine+1)/2))
+	if ceiling <= floor {
+		return math.Max(0, math.Min(1, cosine))
+	}
+	// Shift and rescale [floor, ceiling] -> [0, 1] (default [0.40, 0.75] for
+	// nomic-embed-text) so orthogonal (0.0) and unrelated pairs land near 0.
+	return math.Max(0, math.Min(1, (cosine-floor)/(ceiling-floor)))
+}
+
+func buildToolDocument(tool Tool, domain string, identityRepeat int) string {
+	identity := strings.TrimSpace(splitIdentifier(tool.Name) + " " + splitIdentifier(domain))
+	if identityRepeat < 1 {
+		identityRepeat = 1
+	}
+	parts := make([]string, 0, identityRepeat+1)
+	for range identityRepeat {
+		if identity != "" {
+			parts = append(parts, identity)
+		}
+	}
+	if tool.Description != "" {
+		parts = append(parts, tool.Description)
+	}
+	return strings.Join(parts, " ")
+}
+
+func splitIdentifier(value string) string {
+	if value == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(value) + 8)
+	var prev rune
+	for i, r := range value {
+		switch r {
+		case '_', '-', '.':
+			b.WriteByte(' ')
+		default:
+			if i > 0 && unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
+				b.WriteByte(' ')
+			}
+			b.WriteRune(r)
+		}
+		prev = r
+	}
+	return b.String()
+}
+
+func topTwoScores(scores []float64) (int, float64, float64) {
+	bestIdx := -1
+	best := 0.0
+	second := 0.0
+	for idx, score := range scores {
+		if bestIdx == -1 || score > best {
+			if bestIdx != -1 {
+				second = best
+			}
+			best = score
+			bestIdx = idx
+		} else if score > second {
+			second = score
+		}
+	}
+	return bestIdx, best, second
 }
 
 var intentSplitRe = regexp.MustCompile(
 	`(?i)\s*,?\s+(?:and(?:\s+also)?|also|then|after\s+that|while\s+you(?:'re|\s+are)\s+at\s+it)\s+`,
 )
 
+var nonClauseStarters = map[string]struct{}{
+	"a": {}, "all": {}, "an": {}, "any": {}, "both": {}, "each": {}, "every": {},
+	"her": {}, "his": {}, "its": {}, "my": {}, "our": {}, "some": {}, "that": {},
+	"the": {}, "their": {}, "these": {}, "this": {}, "those": {}, "your": {},
+	"about": {}, "at": {}, "by": {}, "for": {}, "from": {}, "in": {}, "into": {},
+	"of": {}, "on": {}, "to": {}, "with": {},
+}
+
 func splitIntents(query string) []string {
+	fragments, _ := splitIntentsWithKind(query)
+	return fragments
+}
+
+func splitIntentsWithKind(query string) ([]string, bool) {
 	query = strings.TrimSpace(query)
 	matches := intentSplitRe.FindAllStringIndex(query, -1)
 	if len(matches) == 0 {
-		return []string{query}
+		return []string{query}, false
 	}
 
 	var out []string
 	last := 0
+	usedBareAnd := false
 	for _, m := range matches {
 		start, end := m[0], m[1]
+		sep := strings.ToLower(strings.TrimSpace(strings.TrimLeft(query[start:end], ", ")))
+		isBareAnd := sep == "and"
+
+		// Never split inside quotation marks.
+		if insideQuotes(query, start) {
+			continue
+		}
 
 		// Guard: if the text immediately following the separator starts with a
 		// digit, treat the connector as part of the same clause (e.g. "add 3
-		// and also 5 to the list" should NOT be split). Skip this separator but
-		// still advance last so later iterations read from the correct position.
+		// and also 5 to the list" should NOT be split).
 		after := strings.TrimSpace(query[end:])
 		if len(after) > 0 && after[0] >= '0' && after[0] <= '9' {
-			// Do not commit this split point; leave last unchanged so the
-			// separator text stays attached to the current fragment.
 			continue
 		}
 
 		fragment := strings.TrimSpace(query[last:start])
-		// Always advance past this separator span regardless of whether fragment
-		// is empty (e.g. separator at the very start of the string).
+		if isBareAnd && !looksLikeAndClauseSplit(fragment, after) {
+			continue
+		}
+
 		last = end
+		if isBareAnd {
+			usedBareAnd = true
+		}
 		if fragment != "" {
 			out = append(out, fragment)
 		}
@@ -698,9 +943,56 @@ func splitIntents(query string) []string {
 	}
 
 	if len(out) == 0 {
-		return []string{query}
+		return []string{query}, false
 	}
-	return out
+	return out, usedBareAnd
+}
+
+func insideQuotes(s string, pos int) bool {
+	inDouble := false
+	for i := 0; i < pos && i < len(s); i++ {
+		if s[i] == '"' {
+			inDouble = !inDouble
+		}
+	}
+	return inDouble
+}
+
+func looksLikeAndClauseSplit(left, right string) bool {
+	leftTokens := tokenize(left)
+	rightTokens := tokenize(right)
+	// Require at least two content words on each side so noun pairs such as
+	// "Trinidad and Tobago" or "cats and dogs" stay together.
+	if len(leftTokens) < 2 || len(rightTokens) < 2 {
+		return false
+	}
+	// Do not split "between X and Y" or comma-separated lists like "A, B and C".
+	lowerLeft := strings.ToLower(left)
+	if strings.Contains(lowerLeft, "between ") || strings.Contains(left, ",") {
+		return false
+	}
+	// Do not split when the right side begins with a determiner or preposition
+	// (e.g. "the cache are both back up", "in Bengaluru").
+	fields := strings.Fields(strings.ToLower(right))
+	if len(fields) > 0 {
+		first := strings.Trim(fields[0], `"'.,?!:;`)
+		if _, blocked := nonClauseStarters[first]; blocked {
+			return false
+		}
+	}
+	return true
+}
+
+func allRequestsSelected(results []RouteResult) bool {
+	if len(results) < 2 {
+		return false
+	}
+	for _, res := range results {
+		if res.Decision != DecisionSelected || len(res.Candidates) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func mergeRouteResults(results []RouteResult) RouteResult {
@@ -823,6 +1115,12 @@ func (r *Router) lookupRouteCache(query, context string) (RouteResult, bool) {
 		return RouteResult{}, false
 	}
 	return entry.result, true
+}
+
+func (r *Router) clearRouteCache() {
+	r.routeCacheMu.Lock()
+	clear(r.routeCache)
+	r.routeCacheMu.Unlock()
 }
 
 func (r *Router) writeRouteCache(query, context string, result RouteResult, ttl time.Duration) {

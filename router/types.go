@@ -36,11 +36,23 @@ type Config struct {
 	LexicalWeight      float64
 	SemanticWeight     float64
 	RerankerWeight     float64
-	MinConfidence      float64
-	MinMargin          float64
-	IncludeContext     bool
-	DescriptionPolicy  DescriptionPolicy
-	BM25FastPath       float64
+	MinConfidence float64
+	// MinClarify is the lower confidence bound for the ask band. When the top
+	// score is in [MinClarify, MinConfidence), Route returns DecisionClarify
+	// with up to 3 candidates instead of DecisionNoTool.
+	MinClarify        float64
+	MinMargin         float64
+	IncludeContext    bool
+	DescriptionPolicy DescriptionPolicy
+	BM25FastPath      float64
+	// CosineFloor and CosineCeiling map raw embedding cosine similarity into
+	// [0, 1] via clamp((cos - CosineFloor) / (CosineCeiling - CosineFloor), 0, 1).
+	// Defaults (0.40 and 0.75) are calibrated for nomic-embed-text. For another
+	// embedding model, measure raw cosines on unrelated queries vs. tools (set
+	// CosineFloor near the unrelated max/p50) and on strong direct matches (set
+	// CosineCeiling near their p75-p90).
+	CosineFloor        float64
+	CosineCeiling      float64
 	RouteCacheTTL      time.Duration
 	EmbeddingCachePath string
 	// TracingEnabled emits one OpenTelemetry trace per Route call, with a
@@ -56,14 +68,17 @@ func DefaultConfig() Config {
 		MaxDomainTools:    20,
 		DomainTopK:        2,
 		CandidateTopK:     5,
-		LexicalWeight:     0.45,
-		SemanticWeight:    0.55,
+		LexicalWeight:     0.40,
+		SemanticWeight:    0.60,
 		RerankerWeight:    0.65,
-		MinConfidence:     0.42,
-		MinMargin:         0.06,
+		MinConfidence:     0.34,
+		MinClarify:        0.26,
+		MinMargin:         0.10,
 		IncludeContext:    true,
 		DescriptionPolicy: DefaultDescriptionPolicy(),
-		BM25FastPath:      8.0,
+		BM25FastPath:      0.75,
+		CosineFloor:       0.40,
+		CosineCeiling:     0.75,
 		RouteCacheTTL:     30 * time.Second,
 	}
 }

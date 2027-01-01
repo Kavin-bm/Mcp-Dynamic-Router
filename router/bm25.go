@@ -11,9 +11,25 @@ import (
 // one, so "calendar." at the end of a sentence is the same word as "calendar".
 var tokenPattern = regexp.MustCompile(`[\p{L}\p{N}](?:[\p{L}\p{N}_+.-]*[\p{L}\p{N}_+])?`)
 
+// Standard general English stop words plus router boilerplate ("please",
+// "tool", "use", "want") and apostrophe contraction suffixes ("d", "ll", "m",
+// "re", "s", "t", "ve"). Action and directional words like "show", "turn",
+// "off", "get", "list" are intentionally excluded.
 var stopWords = map[string]struct{}{
-	"a": {}, "an": {}, "and": {}, "for": {}, "i": {}, "is": {}, "me": {}, "my": {},
-	"of": {}, "please": {}, "the": {}, "to": {}, "tool": {}, "use": {}, "want": {},
+	"a": {}, "about": {}, "above": {}, "after": {}, "again": {}, "against": {},
+	"all": {}, "already": {}, "also": {}, "although": {}, "am": {}, "an": {}, "and": {}, "any": {}, "anyway": {}, "are": {}, "as": {}, "at": {},
+	"be": {}, "because": {}, "been": {}, "before": {}, "being": {}, "below": {}, "between": {}, "both": {}, "but": {}, "by": {},
+	"can": {}, "could": {}, "d": {}, "did": {}, "do": {}, "does": {}, "doing": {}, "down": {}, "during": {},
+	"each": {}, "else": {}, "even": {}, "ever": {}, "every": {}, "few": {}, "for": {}, "from": {}, "further": {},
+	"had": {}, "has": {}, "have": {}, "having": {}, "he": {}, "her": {}, "here": {}, "hers": {}, "herself": {}, "him": {}, "himself": {}, "his": {}, "how": {}, "however": {},
+	"i": {}, "if": {}, "in": {}, "into": {}, "is": {}, "it": {}, "its": {}, "itself": {},
+	"just": {}, "ll": {}, "m": {}, "many": {}, "me": {}, "more": {}, "most": {}, "much": {}, "my": {}, "myself": {},
+	"next": {}, "no": {}, "nor": {}, "not": {}, "now": {}, "of": {}, "on": {}, "once": {}, "only": {}, "or": {}, "other": {}, "our": {}, "ours": {}, "ourselves": {}, "out": {}, "over": {}, "own": {},
+	"please": {}, "re": {}, "really": {}, "s": {}, "same": {}, "she": {}, "should": {}, "so": {}, "some": {}, "still": {}, "such": {},
+	"t": {}, "than": {}, "that": {}, "the": {}, "their": {}, "theirs": {}, "them": {}, "themselves": {}, "then": {}, "there": {}, "these": {}, "they": {}, "this": {}, "those": {}, "though": {}, "through": {}, "to": {}, "too": {}, "tool": {},
+	"under": {}, "until": {}, "up": {}, "use": {}, "ve": {}, "very": {},
+	"want": {}, "was": {}, "we": {}, "were": {}, "what": {}, "whatever": {}, "when": {}, "where": {}, "whether": {}, "which": {}, "while": {}, "who": {}, "whom": {}, "why": {}, "will": {}, "with": {}, "would": {},
+	"yet": {}, "you": {}, "your": {}, "yours": {}, "yourself": {}, "yourselves": {},
 }
 
 func tokenize(text string) []string {
@@ -31,29 +47,36 @@ func tokenize(text string) []string {
 }
 
 // stem implements a lightweight English suffix-stripping stemmer.
-// It normalizes common verb and noun inflections (e.g. -ing, -ed, -es, -s)
-// to their base forms, improving search recall with zero external dependencies.
+// It normalizes common verb and noun inflections (e.g. -ing, -ed, -ies, -s,
+// and trailing silent -e) to shared base forms with zero external dependencies.
 func stem(word string) string {
 	if len(word) <= 3 {
 		return word
 	}
-	if strings.HasSuffix(word, "sses") {
-		return word[:len(word)-2]
+	switch {
+	case strings.HasSuffix(word, "sses"):
+		word = word[:len(word)-2]
+	case strings.HasSuffix(word, "ies") && len(word) > 4:
+		word = word[:len(word)-3] + "y"
+	case strings.HasSuffix(word, "ing") && len(word) > 5:
+		word = collapseDoubled(word[:len(word)-3])
+	case strings.HasSuffix(word, "ed") && len(word) > 4:
+		word = collapseDoubled(word[:len(word)-2])
+	case (strings.HasSuffix(word, "ches") || strings.HasSuffix(word, "shes") || strings.HasSuffix(word, "xes") || strings.HasSuffix(word, "zes")) && len(word) > 4:
+		word = word[:len(word)-2]
+	case strings.HasSuffix(word, "s") && !strings.HasSuffix(word, "ss"):
+		word = word[:len(word)-1]
 	}
-	if strings.HasSuffix(word, "ies") {
-		return word[:len(word)-3] + "i"
+	if len(word) > 3 && strings.HasSuffix(word, "e") && !strings.HasSuffix(word, "ee") {
+		word = word[:len(word)-1]
 	}
-	if strings.HasSuffix(word, "ing") {
-		return strings.TrimSuffix(word, "ing")
-	}
-	if strings.HasSuffix(word, "ed") {
-		return strings.TrimSuffix(word, "ed")
-	}
-	if strings.HasSuffix(word, "es") {
-		return strings.TrimSuffix(word, "es")
-	}
-	if strings.HasSuffix(word, "s") && !strings.HasSuffix(word, "ss") {
-		return word[:len(word)-1]
+	return word
+}
+
+func collapseDoubled(word string) string {
+	n := len(word)
+	if n >= 3 && word[n-1] == word[n-2] && word[n-1] != 'l' && word[n-1] != 's' && word[n-1] != 'z' {
+		return word[:n-1]
 	}
 	return word
 }
@@ -68,6 +91,7 @@ type lexicalIndex struct {
 	docLengths    []int
 	invertedIndex map[string][]posting
 	idf           map[string]float64
+	singleDocIDF  float64
 	avgLength     float64
 }
 
@@ -98,6 +122,7 @@ func newLexicalIndex(texts []string) *lexicalIndex {
 	}
 	if len(texts) > 0 {
 		index.avgLength /= float64(len(texts))
+		index.singleDocIDF = math.Log(1 + (float64(len(texts))-0.5)/1.5)
 	}
 	for token, frequency := range documentFrequency {
 		index.idf[token] = math.Log(1 + (float64(len(texts)-frequency)+0.5)/(float64(frequency)+0.5))
@@ -105,14 +130,51 @@ func newLexicalIndex(texts []string) *lexicalIndex {
 	return index
 }
 
+// scores returns absolute query-coverage BM25 scores in [0, 1] rather than
+// dividing by the top-scoring document. Out-of-vocabulary query tokens contribute
+// to the denominator so weak partial matches on unrelated queries stay low.
 func (i *lexicalIndex) scores(query string) []float64 {
 	scores := make([]float64, len(i.docLengths))
 	if len(i.docLengths) == 0 || i.avgLength == 0 {
 		return scores
 	}
 	queryTokens := tokenize(query)
-	const k1, b = 1.2, 0.75
+	if len(queryTokens) == 0 {
+		return scores
+	}
+
+	const (
+		k1       = 1.2
+		b        = 0.4
+		oovScale = 0.85
+		refScale = 1.35
+	)
+
+	unique := make([]string, 0, len(queryTokens))
+	seen := make(map[string]struct{}, len(queryTokens))
+	queryNorm := 0.0
+	oovWeight := oovScale * i.singleDocIDF
 	for _, token := range queryTokens {
+		if _, dup := seen[token]; dup {
+			continue
+		}
+		seen[token] = struct{}{}
+		unique = append(unique, token)
+		if idf, exists := i.idf[token]; exists && idf > 0 {
+			queryNorm += idf
+		} else if !isAllDigits(token) {
+			queryNorm += oovWeight
+		}
+	}
+	if queryNorm == 0 {
+		queryNorm = oovWeight * float64(len(unique))
+	}
+	queryNorm *= refScale
+	if queryNorm <= 0 {
+		return scores
+	}
+
+	for _, token := range unique {
 		idf, exists := i.idf[token]
 		if !exists || idf <= 0 {
 			continue
@@ -125,24 +187,24 @@ func (i *lexicalIndex) scores(query string) []float64 {
 			scores[p.docIndex] += idf * count * (k1 + 1) / denominator
 		}
 	}
+	for idx, score := range scores {
+		if score > 0 {
+			scores[idx] = math.Min(1.0, score/queryNorm)
+		}
+	}
 	return scores
 }
 
-func normalizeScores(scores []float64) []float64 {
-	result := append([]float64(nil), scores...)
-	maximum := 0.0
-	for _, score := range result {
-		if score > maximum {
-			maximum = score
+func isAllDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
 		}
 	}
-	if maximum == 0 {
-		return result
-	}
-	for index := range result {
-		result[index] /= maximum
-	}
-	return result
+	return true
 }
 
 func rankedIndices(scores []float64) []int {
