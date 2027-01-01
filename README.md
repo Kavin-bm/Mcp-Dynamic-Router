@@ -76,7 +76,7 @@ The JSON body includes `decision`, `confidence`, `margin`, `candidates`, `reason
 ```bash
 curl -s -X POST http://127.0.0.1:8090/v1/execute \
   -H "Content-Type: application/json" \
-  -d '{"tool_id": "weather.forecast", "arguments": {"location": "New York"}}'
+  -d '{"tool_id": "weather-service.forecast", "arguments": {"location": "New York"}}'
 ```
 
 ## Use it from Go
