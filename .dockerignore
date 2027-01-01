@@ -10,4 +10,5 @@ testdata
 *.log
 coverage.out
 mcp.toml
+.env
 mcp-mock.toml

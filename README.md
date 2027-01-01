@@ -291,7 +291,7 @@ docker run -d -p 127.0.0.1:8090:8090 -e ROUTERD_TOKEN \
   -listen 0.0.0.0:8090 -mcp /etc/routerd/mcp.toml
 ```
 
-`docker-compose.yml` publishes the same port on this computer only, mounts your `mcp.toml`, and checks `/healthz`. Create that file first (`cp mcp.toml.example mcp.toml`) and export `ROUTERD_TOKEN`; your agent sends the same token. Inside the container `127.0.0.1` is the container itself, so write `http://host.docker.internal:PORT/mcp` for a server on your computer. Pass `-tracing` or `MCP_ROUTER_TRACING=1` in the service command when you want spans. Set `OTEL_EXPORTER_OTLP_ENDPOINT` when a collector is available; otherwise traces are written to the container stdout.
+`docker-compose.yml` publishes the same port on this computer only, mounts your `mcp.toml`, and checks `/healthz`. Create that file first (`cp mcp.toml.example mcp.toml`), and put the token in a `.env` file next to it, which every `docker compose` command reads: `echo "ROUTERD_TOKEN=$(openssl rand -hex 24)" > .env`. Your agent sends the same token. Inside the container `127.0.0.1` is the container itself, so write `http://host.docker.internal:PORT/mcp` for a server on your computer. Pass `-tracing` or `MCP_ROUTER_TRACING=1` in the service command when you want spans. Set `OTEL_EXPORTER_OTLP_ENDPOINT` when a collector is available; otherwise traces are written to the container stdout.
 
 ## Development
 

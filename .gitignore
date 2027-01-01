@@ -4,5 +4,6 @@
 bin/
 coverage.out
 /mcp.toml
+/.env
 /mcp-mock.toml
 *.log
