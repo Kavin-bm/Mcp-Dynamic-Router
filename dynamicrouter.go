@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kavinbm16/mcp-dynamic-router/mcpclient"
-	"github.com/kavinbm16/mcp-dynamic-router/router"
-	"github.com/kavinbm16/mcp-dynamic-router/streamrag"
+	"github.com/kavin-bm/mcp-dynamic-router/mcpclient"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/streamrag"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

@@ -1,4 +1,4 @@
-module github.com/kavinbm16/mcp-dynamic-router
+module github.com/kavin-bm/mcp-dynamic-router
 
 go 1.25.0
 

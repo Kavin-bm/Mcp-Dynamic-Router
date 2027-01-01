@@ -14,9 +14,9 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
-	dynamicrouter "github.com/kavinbm16/mcp-dynamic-router"
-	"github.com/kavinbm16/mcp-dynamic-router/mcpclient"
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	dynamicrouter "github.com/kavin-bm/mcp-dynamic-router"
+	"github.com/kavin-bm/mcp-dynamic-router/mcpclient"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 func TestRouteEndpoint(t *testing.T) {

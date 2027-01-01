@@ -5,10 +5,10 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/kavinbm16/Mcp-Dynamic-Router/actions"><img src="https://github.com/kavinbm16/Mcp-Dynamic-Router/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
-  <a href="https://goreportcard.com/report/github.com/kavinbm16/Mcp-Dynamic-Router"><img src="https://goreportcard.com/badge/github.com/kavinbm16/Mcp-Dynamic-Router" alt="Go Report Card"></a>
-  <a href="https://pkg.go.dev/github.com/kavinbm16/mcp-dynamic-router"><img src="https://pkg.go.dev/badge/github.com/kavinbm16/mcp-dynamic-router.svg" alt="Go Reference"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/kavinbm16/Mcp-Dynamic-Router.svg" alt="License"></a>
+  <a href="https://github.com/Kavin-bm/Mcp-Dynamic-Router/actions"><img src="https://github.com/Kavin-bm/Mcp-Dynamic-Router/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
+  <a href="https://goreportcard.com/report/github.com/Kavin-bm/Mcp-Dynamic-Router"><img src="https://goreportcard.com/badge/github.com/Kavin-bm/Mcp-Dynamic-Router" alt="Go Report Card"></a>
+  <a href="https://pkg.go.dev/github.com/kavin-bm/mcp-dynamic-router"><img src="https://pkg.go.dev/badge/github.com/kavin-bm/mcp-dynamic-router.svg" alt="Go Reference"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Kavin-bm/Mcp-Dynamic-Router.svg" alt="License"></a>
 </p>
 
 The router sits between an agent and many MCP servers. It keeps the full tool registry in its own index and, on each utterance, returns a short candidate list plus one of three decisions: `selected`, `clarify`, or `no_tool`. Agents and voice pipelines can use it as an HTTP sidecar (`routerd`) or as a Go library.
@@ -88,8 +88,8 @@ import (
     "context"
     "fmt"
 
-    dynamicrouter "github.com/kavinbm16/mcp-dynamic-router"
-    "github.com/kavinbm16/mcp-dynamic-router/router"
+    dynamicrouter "github.com/kavin-bm/mcp-dynamic-router"
+    "github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 func main() {

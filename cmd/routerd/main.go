@@ -20,12 +20,12 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
-	dynamicrouter "github.com/kavinbm16/mcp-dynamic-router"
-	"github.com/kavinbm16/mcp-dynamic-router/embedding"
-	"github.com/kavinbm16/mcp-dynamic-router/router"
-	"github.com/kavinbm16/mcp-dynamic-router/selector"
-	"github.com/kavinbm16/mcp-dynamic-router/streamrag"
-	"github.com/kavinbm16/mcp-dynamic-router/telemetry"
+	dynamicrouter "github.com/kavin-bm/mcp-dynamic-router"
+	"github.com/kavin-bm/mcp-dynamic-router/embedding"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/selector"
+	"github.com/kavin-bm/mcp-dynamic-router/streamrag"
+	"github.com/kavin-bm/mcp-dynamic-router/telemetry"
 )
 
 type streamRequest struct {
@@ -354,7 +354,7 @@ func (a *api) execute(response http.ResponseWriter, request *http.Request) {
 	writeJSON(response, http.StatusOK, result)
 }
 
-const routerdTracer = "github.com/kavinbm16/mcp-dynamic-router/cmd/routerd"
+const routerdTracer = "github.com/kavin-bm/mcp-dynamic-router/cmd/routerd"
 
 func (a *api) startHTTPSpan(request *http.Request, name string) (context.Context, trace.Span) {
 	if !a.tracing {

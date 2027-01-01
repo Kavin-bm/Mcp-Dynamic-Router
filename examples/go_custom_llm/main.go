@@ -6,8 +6,8 @@ import (
 	"log"
 	"strings"
 
-	dynamicrouter "github.com/kavinbm16/mcp-dynamic-router"
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	dynamicrouter "github.com/kavin-bm/mcp-dynamic-router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 // CustomEmbedder implements the router.Embedder interface.

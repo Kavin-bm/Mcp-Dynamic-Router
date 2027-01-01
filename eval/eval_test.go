@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 func TestLabelledRoutingAccuracy(t *testing.T) {
