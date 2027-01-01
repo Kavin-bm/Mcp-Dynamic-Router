@@ -68,19 +68,6 @@ func (a *api) recordDecision(decision router.Decision) {
 	a.metricsMu.Unlock()
 }
 
-func withCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func newAPI(app *dynamicrouter.App) *api {
 	return &api{
 		app:       app,
@@ -97,6 +84,7 @@ func main() {
 	embeddingModel := flag.String("embedding-model", "", "optional Ollama embedding model")
 	selectorModel := flag.String("selector-model", "", "optional Ollama tool-selector model")
 	tracing := flag.Bool("tracing", false, "emit OpenTelemetry spans for each routing stage (off by default; also enabled by MCP_ROUTER_TRACING=1|true|yes|on)")
+	allowOrigin := flag.String("allow-origin", "", "comma-separated web origins whose pages may call the API, e.g. https://app.example.com (default: none)")
 	flag.Parse()
 
 	options := dynamicrouter.Options{MCPConfigPath: *mcpConfig, RouterConfig: router.DefaultConfig()}
@@ -142,9 +130,18 @@ func main() {
 	mux.HandleFunc("POST /v1/stream", handler.stream)
 	mux.HandleFunc("POST /v1/execute", handler.execute)
 
+	token := os.Getenv("ROUTERD_TOKEN")
+	guarded, err := guard(mux, *listen, token, splitList(*allowOrigin))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if token == "" && !isLoopback(*listen) {
+		log.Printf("Warning: %s is reachable from other computers and any of them can run your tools. Set ROUTERD_TOKEN to require a token.", *listen)
+	}
+
 	server := &http.Server{
 		Addr:              *listen,
-		Handler:           withCORS(mux),
+		Handler:           guarded,
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

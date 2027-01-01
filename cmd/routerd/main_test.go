@@ -374,23 +374,3 @@ func TestRouteEndpointEmitsStageSpans(t *testing.T) {
 		t.Fatalf("span margin=%v ok=%v result margin=%v", margin, sawMargin, result.Margin)
 	}
 }
-
-func TestCORSMiddleware(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
-	handler := withCORS(mux)
-
-	// Preflight request
-	optionsReq := httptest.NewRequest(http.MethodOptions, "/healthz", nil)
-	optionsRec := httptest.NewRecorder()
-	handler.ServeHTTP(optionsRec, optionsReq)
-
-	if optionsRec.Code != http.StatusNoContent {
-		t.Fatalf("expected 204 No Content for OPTIONS, got %d", optionsRec.Code)
-	}
-	if optionsRec.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatalf("expected CORS origin header, got %q", optionsRec.Header().Get("Access-Control-Allow-Origin"))
-	}
-}
