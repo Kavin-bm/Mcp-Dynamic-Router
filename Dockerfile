@@ -1,5 +1,9 @@
 # Stage 1: Build the Go binary
-FROM golang:alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:alpine AS builder
+
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
 
 WORKDIR /app
 
@@ -11,7 +15,7 @@ RUN go mod download
 COPY . .
 
 # Compile the static binary
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o routerd ./cmd/routerd
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -ldflags="-w -s -X main.version=${VERSION}" -o routerd ./cmd/routerd
 
 # Stage 2: Create a minimal, secure runtime image
 FROM alpine:latest

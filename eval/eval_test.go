@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 func TestLabelledRoutingAccuracy(t *testing.T) {
@@ -99,6 +99,44 @@ func TestEvaluateReportsMissesAndAbstentions(t *testing.T) {
 	report := summary.Format()
 	if !strings.Contains(report, "top1=50.00%") || !strings.Contains(report, "top5=100.00%") || !strings.Contains(report, "false_route=100.00%") || !strings.Contains(report, "failures=2") {
 		t.Fatalf("report:\n%s", report)
+	}
+}
+
+func TestEvaluateAcceptableAndWrongActions(t *testing.T) {
+	engine := scriptRouter{results: []router.RouteResult{
+		{
+			Decision:   router.DecisionClarify,
+			Candidates: []router.Candidate{{Tool: router.Tool{ID: "email.send_email"}, Rank: 1}},
+		},
+		{
+			Decision:   router.DecisionSelected,
+			Candidates: []router.Candidate{{Tool: router.Tool{ID: "slack.slack_post_message"}, Rank: 1}},
+		},
+		{
+			Decision:   router.DecisionSelected,
+			Candidates: []router.Candidate{{Tool: router.Tool{ID: "weather.get_forecast"}, Rank: 1}},
+		},
+		{
+			Decision:   router.DecisionSelected,
+			Candidates: []router.Candidate{{Tool: router.Tool{ID: "email.delete_emails"}, Rank: 1}},
+		},
+	}}
+	cases := []Case{
+		{Utterance: "send Priya the update", ExpectedDecision: "clarify", Acceptable: []string{"slack.slack_post_message", "email.send_email"}},
+		{Utterance: "send Priya the update", ExpectedDecision: "clarify", Acceptable: []string{"slack.slack_post_message", "email.send_email"}},
+		{Utterance: "send Priya the update", ExpectedDecision: "clarify", Acceptable: []string{"slack.slack_post_message", "email.send_email"}},
+		{Utterance: "hello", ExpectedDecision: "no_tool"},
+	}
+	summary, err := Evaluate(context.Background(), &engine, cases, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Case 1: clarify passes, not an action.
+	// Case 2: selected acceptable tool -> right action, decision mismatch failure.
+	// Case 3: selected unacceptable tool -> wrong action, decision mismatch failure.
+	// Case 4: selected on no_tool -> wrong action, expected no_tool failure.
+	if summary.RightActions != 1 || summary.WrongActions != 2 || summary.FalseRoutes != 1 || len(summary.Failures) != 3 {
+		t.Fatalf("unexpected summary: %+v", summary)
 	}
 }
 

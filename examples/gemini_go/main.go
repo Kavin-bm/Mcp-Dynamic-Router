@@ -7,8 +7,8 @@ import (
 	"os"
 	"time"
 
-	dynamicrouter "github.com/kavinbm16/mcp-dynamic-router"
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	dynamicrouter "github.com/kavin-bm/mcp-dynamic-router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 	"google.golang.org/genai"
 )
 

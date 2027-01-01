@@ -5,10 +5,10 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/kavinbm16/Mcp-Dynamic-Router/actions"><img src="https://github.com/kavinbm16/Mcp-Dynamic-Router/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
-  <a href="https://goreportcard.com/report/github.com/kavinbm16/Mcp-Dynamic-Router"><img src="https://goreportcard.com/badge/github.com/kavinbm16/Mcp-Dynamic-Router" alt="Go Report Card"></a>
-  <a href="https://pkg.go.dev/github.com/kavinbm16/mcp-dynamic-router"><img src="https://pkg.go.dev/badge/github.com/kavinbm16/mcp-dynamic-router.svg" alt="Go Reference"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/kavinbm16/Mcp-Dynamic-Router.svg" alt="License"></a>
+  <a href="https://github.com/Kavin-bm/Mcp-Dynamic-Router/actions"><img src="https://github.com/Kavin-bm/Mcp-Dynamic-Router/actions/workflows/ci.yml/badge.svg" alt="CI Status"></a>
+  <a href="https://goreportcard.com/report/github.com/Kavin-bm/Mcp-Dynamic-Router"><img src="https://goreportcard.com/badge/github.com/Kavin-bm/Mcp-Dynamic-Router" alt="Go Report Card"></a>
+  <a href="https://pkg.go.dev/github.com/kavin-bm/mcp-dynamic-router"><img src="https://pkg.go.dev/badge/github.com/kavin-bm/mcp-dynamic-router.svg" alt="Go Reference"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Kavin-bm/Mcp-Dynamic-Router.svg" alt="License"></a>
 </p>
 
 The router sits between an agent and many MCP servers. It keeps the full tool registry in its own index and, on each utterance, returns a short candidate list plus one of three decisions: `selected`, `clarify`, or `no_tool`. Agents and voice pipelines can use it as an HTTP sidecar (`routerd`) or as a Go library.
@@ -35,19 +35,31 @@ graph TD
 One `Route` call does the following:
 
 1. **Cache lookup.** Identical utterance and context pairs reuse a recent result while `RouteCacheTTL` is positive (default 30s). `no_tool` results are not cached.
-2. **Intent split.** Connectors such as "and also" or "then" fan out into parallel single-intent routes. The results are merged.
-3. **BM25 fast-path.** If the best lexical score is at least `BM25FastPath` (default 8), the router returns that tool and skips embeddings and the reranker.
+2. **Intent split.** Connectors such as "and also" or "then" fan out into parallel single-intent routes, and the results are merged in spoken order. A plain "and" only splits when both parts are requests, so "Trinidad and Tobago" stays whole.
+3. **BM25 fast-path.** Lexical scores run from 0 to 1 and say how much of the sentence a tool explains. If the best one is at least `BM25FastPath` (default 0.75) and clearly ahead, the router returns that tool and skips embeddings and the reranker.
 4. **Domain filter.** Tools are grouped by domain. Lexical scores, and embeddings when an `Embedder` is configured, pick the top `DomainTopK` domains (default 2), capped at `MaxDomainTools` (default 20).
 5. **Tool shortlist.** Lexical and semantic scores are fused. An optional `Reranker` rescores that shortlist. The list is cut to `CandidateTopK`.
-6. **Decision.** `selected` when confidence is at least `MinConfidence` (default 0.42) and the gap between the top two scores is at least `MinMargin` (default 0.06). `clarify` when the top two are too close. `no_tool` when confidence is below the threshold or the utterance is empty.
+6. **Decision.** `selected` when confidence is at least `MinConfidence` (default 0.34) and the gap between the top two scores is at least `MinMargin` (default 0.10). `clarify`, with up to three candidates, when confidence is only between `MinClarify` (default 0.26) and `MinConfidence`, or when the top two are too close. `no_tool` below that. Conversation context can decide between tools the utterance supports, but never runs a tool on its own.
 
 `RouteResult.Trace` is always filled in. It records registry version, selected domains, stage latencies, and whether embeddings or the reranker ran. That struct is separate from OpenTelemetry, which is off unless you enable it.
 
-If the embedder or reranker errors on a query, routing continues on the scores it already has. Index build still fails if the embedder cannot embed the tool descriptions.
+If the embedder or reranker errors on a query, routing continues on the scores it already has. If it cannot embed the tool descriptions, the index is built from words only, a warning is logged, and embeddings are tried again every 30 seconds.
 
 Stream RAG (`POST /v1/stream`) routes ASR partials through the same engine. A tool becomes `stable` after `StableUpdates` identical winners (default 2). Only tools marked `read_only` may be prefetched. Mutating tools are not called speculatively.
 
-`routerd` watches `mcp.toml` and swaps server connections when the file parses. A broken edit does not drop the working set.
+`routerd` watches `mcp.toml` and swaps server connections when the file parses. A broken edit does not drop the working set. Tools of a server you remove are no longer routed to.
+
+## Install
+
+Prebuilt binaries, container images, and `@latest` module installs will be available starting from the next release.
+
+- **Download:** grab the archive for macOS, Linux, or Windows (`amd64`/`arm64`) from [GitHub Releases](https://github.com/Kavin-bm/Mcp-Dynamic-Router/releases) (includes `routerd` and `mock-servers` so you can run the Quickstart without Go).
+- **Docker:** `docker pull ghcr.io/kavin-bm/mcp-dynamic-router:latest`
+- **Go:**
+
+```bash
+go install github.com/kavin-bm/mcp-dynamic-router/cmd/routerd@latest
+```
 
 ## Quickstart
 
@@ -76,7 +88,7 @@ The JSON body includes `decision`, `confidence`, `margin`, `candidates`, `reason
 ```bash
 curl -s -X POST http://127.0.0.1:8090/v1/execute \
   -H "Content-Type: application/json" \
-  -d '{"tool_id": "weather.forecast", "arguments": {"location": "New York"}}'
+  -d '{"tool_id": "weather-service.forecast", "arguments": {"location": "New York"}}'
 ```
 
 ## Use it from Go
@@ -88,8 +100,8 @@ import (
     "context"
     "fmt"
 
-    dynamicrouter "github.com/kavinbm16/mcp-dynamic-router"
-    "github.com/kavinbm16/mcp-dynamic-router/router"
+    dynamicrouter "github.com/kavin-bm/mcp-dynamic-router"
+    "github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 func main() {
@@ -145,34 +157,49 @@ Routing thresholds are Go config, not TOML. Defaults live in `router.DefaultConf
 
 | Field | Default | Role |
 |---|---|---|
-| `BM25FastPath` | 8 | Lexical score that skips embeddings and reranking. Negative disables the stage. |
+| `BM25FastPath` | 0.75 | Lexical score, from 0 to 1, that skips embeddings and reranking. Negative disables the stage. |
 | `DomainTopK` | 2 | Domains kept after stage 1. |
 | `MaxDomainTools` | 20 | Tools allowed out of those domains before the final cut. |
 | `CandidateTopK` | 5 | Candidates returned to the caller. |
-| `LexicalWeight` / `SemanticWeight` | 0.45 / 0.55 | Fusion weights when embeddings ran. |
+| `LexicalWeight` / `SemanticWeight` | 0.40 / 0.60 | Fusion weights when embeddings ran. |
 | `RerankerWeight` | 0.65 | Blend of the reranker score into the fused score. |
-| `MinConfidence` | 0.42 | Below this, the decision is `no_tool`. |
-| `MinMargin` | 0.06 | Below this gap, the decision is `clarify`. |
+| `MinConfidence` | 0.34 | Below this, no tool is selected. |
+| `MinClarify` | 0.26 | Between this and `MinConfidence`, the decision is `clarify`. Below it, `no_tool`. |
+| `MinMargin` | 0.10 | Below this gap, the decision is `clarify`. |
+| `CosineFloor` / `CosineCeiling` | 0.40 / 0.75 | Cosine similarity that counts as 0 and as 1. The defaults fit `nomic-embed-text`; measure them for another model. |
 | `RouteCacheTTL` | 30s | How long a non-abstaining result is reused. |
 | `TracingEnabled` | false | Emit OpenTelemetry spans. See below. |
 
-## Routing accuracy eval
+## How accurate is it?
 
-`testdata/cases.jsonl` and `testdata/cases.yaml` are the same labelled set: an utterance, optional context, the tool that should be rank 1, and the decision the lexical router should return. An empty `expected_tool` means the router should abstain (`no_tool`). The tools under test are `testdata/tools.json`.
+A wrong action is worse than a question, so the defaults prefer `clarify` and `no_tool` over a guess. This is the result on 180 sentences that were kept out of the repository until the router was finished, and run once:
+
+| | Words only, old scoring | Words only, now | `nomic-embed-text`, old scoring | `nomic-embed-text`, now |
+|---|---|---|---|---|
+| **Wrong tool selected** | 101 | **18** | 85 | **16** |
+| Right tool selected | 40 | 22 | 40 | 25 |
+| Asks, right tool among the candidates | 5 | 21 | 9 | 48 |
+| Asks, right tool not among them | 22 | 33 | 37 | 34 |
+| Does nothing | 12 | 86 | 9 | 57 |
+
+Of the 180, 100 need one tool, 25 could mean several, and 55 need none. The tools are 79 real ones from 13 public MCP servers, with their own descriptions.
+
+**What that means for you**
+
+- **Use an embedding model.** On the 100 sentences that need a tool, the right one is selected or offered in 60 cases with `nomic-embed-text` and in 35 with words only: `routerd -ollama http://127.0.0.1:11434 -embedding-model nomic-embed-text`. Words only takes microseconds, an embedding about 12 ms on an M-series Mac.
+- **Long requests are often refused**, because every detail that no tool explains lowers the score.
+- **Questions about a topic can still select a tool**, such as "what is inbox zero".
+- **Other languages:** Hindi and Tamil words are kept whole, but there are no stop words for them. Chinese, Japanese and Thai are not split into words, so they need an embedding model.
+- The sentences were written by an AI model for this test and are English. They are not recordings of real users.
+
+Run it yourself, and please add your own tools and sentences:
 
 ```bash
-go run ./cmd/router-eval -strict
-go run ./cmd/router-eval -cases testdata/cases.yaml -verbose
-go test ./eval
+go run ./cmd/router-eval -tools testdata/bench/tools.json -cases testdata/bench/exam.jsonl
+go run ./cmd/router-eval -tools testdata/bench/tools.json -cases testdata/bench/exam.jsonl -ollama http://127.0.0.1:11434
 ```
 
-The command prints case counts, top-1, top-k (default 5), the false-route rate on abstention cases, nearest-rank p50 and p95 of `Trace.TotalLatency`, and one `FAIL` line per miss. `-strict` exits 1 when any case fails. `-min-top1` exits 1 when top-1 percent is below the given number. `-verbose` prints every case. JSONL, a JSON array, a `{"cases":[...]}` document, and YAML (a list or a `cases:` list) are all accepted.
-
-`go test ./eval` loads both dataset files, checks they match, and fails on any miss. CI runs that test and `go run ./cmd/router-eval -strict`.
-
-On this set, with `DefaultConfig` and no embedder, the harness reports top-1 of 100% and a false-route rate of 0% (9 cases: 7 tool, 2 abstention, 0 failures). Two weather paraphrases are labelled `clarify` on purpose: the expected tool is rank 1, and the margin is inside `MinMargin`, so the policy refuses to select. Latency percentiles are printed by the command; they move from run to run, so this README does not quote them.
-
-Top-k can only count candidates the router returned. `DefaultConfig` keeps five.
+`testdata/bench/practice.jsonl` is the half that was used for tuning (9 and 10 wrong), [SOURCES.md](testdata/bench/SOURCES.md) lists where the tools come from, and `testdata/cases.jsonl` is a small smoke test. CI runs the smoke test with `-strict` and limits wrong actions on the practice half with `-max-wrong`. Cases can be JSONL, JSON or YAML; an ambiguous case lists its `acceptable` tools.
 
 ## Tracing
 
@@ -227,7 +254,14 @@ The utterance text is not an attribute. `router.utterance_chars` is. Domain span
 
 ## HTTP API
 
-`routerd` binds `127.0.0.1:8090` unless `-listen` is set. Responses include CORS headers.
+`routerd` binds `127.0.0.1:8090` unless `-listen` is set.
+
+It can run any tool it is connected to, so it limits who may ask:
+
+- **Web pages are refused.** Without this, any site open in your browser could call your tools. To let a page of your own in, start `routerd` with `-allow-origin https://app.example.com` (comma-separated for several).
+- **Other programs on the same computer need nothing.** `curl`, Python and Node agents work as before.
+- **On a network, a token is required.** `routerd` does not start on an address other computers can reach unless `ROUTERD_TOKEN` is set. Every endpoint except `/healthz` then needs `Authorization: Bearer <token>`. This includes Docker, where `routerd` listens on `0.0.0.0` inside the container.
+- **Other host names need the token too.** On a loopback address and without a token, requests must use `localhost`, `127.0.0.1` or `[::1]`. A container that calls `host.docker.internal` needs `ROUTERD_TOKEN`.
 
 | Endpoint | Method | Purpose |
 |---|---|---|
@@ -265,13 +299,14 @@ A description the auditor accepts has `Domain`, `Purpose`, `Invoke when`, `Param
 
 ```bash
 docker build -t mcp-dynamic-router .
-docker run -d -p 8090:8090 \
+export ROUTERD_TOKEN="$(openssl rand -hex 24)"
+docker run -d -p 127.0.0.1:8090:8090 -e ROUTERD_TOKEN \
   -v "$(pwd)/mcp.toml:/etc/routerd/mcp.toml:ro" \
   mcp-dynamic-router \
   -listen 0.0.0.0:8090 -mcp /etc/routerd/mcp.toml
 ```
 
-`docker-compose.yml` publishes the same port and checks `/healthz`. Pass `-tracing` or `MCP_ROUTER_TRACING=1` in the service command when you want spans. Set `OTEL_EXPORTER_OTLP_ENDPOINT` when a collector is available; otherwise traces are written to the container stdout.
+`docker-compose.yml` publishes the same port on this computer only, mounts your `mcp.toml`, and checks `/healthz`. Create that file first (`cp mcp.toml.example mcp.toml`), and put the token in a `.env` file next to it, which every `docker compose` command reads: `echo "ROUTERD_TOKEN=$(openssl rand -hex 24)" > .env`. Your agent sends the same token. Inside the container `127.0.0.1` is the container itself, so write `http://host.docker.internal:PORT/mcp` for a server on your computer. Pass `-tracing` or `MCP_ROUTER_TRACING=1` in the service command when you want spans. Set `OTEL_EXPORTER_OTLP_ENDPOINT` when a collector is available; otherwise traces are written to the container stdout.
 
 ## Development
 

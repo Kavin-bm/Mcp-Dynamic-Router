@@ -12,20 +12,22 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 	"gopkg.in/yaml.v3"
 )
 
 // Case is one labelled routing example.
 type Case struct {
-	Utterance        string `json:"utterance" yaml:"utterance"`
-	Context          string `json:"context,omitempty" yaml:"context,omitempty"`
-	ExpectedTool     string `json:"expected_tool,omitempty" yaml:"expected_tool,omitempty"`
-	ExpectedDecision string `json:"expected_decision,omitempty" yaml:"expected_decision,omitempty"`
+	Utterance        string   `json:"utterance" yaml:"utterance"`
+	Context          string   `json:"context,omitempty" yaml:"context,omitempty"`
+	ExpectedTool     string   `json:"expected_tool,omitempty" yaml:"expected_tool,omitempty"`
+	ExpectedDecision string   `json:"expected_decision,omitempty" yaml:"expected_decision,omitempty"`
+	Acceptable       []string `json:"acceptable,omitempty" yaml:"acceptable,omitempty"`
 }
 
 // CaseResult is the outcome of one case. Rank is the 1-based position of
@@ -46,16 +48,18 @@ type CaseResult struct {
 
 // Summary is the aggregate report printed by cmd/router-eval.
 type Summary struct {
-	Cases       int
-	ToolCases   int
-	NoToolCases int
-	Top1        int
-	TopK        int
-	K           int
-	FalseRoutes int
-	Latencies   []time.Duration
-	Results     []CaseResult
-	Failures    []CaseResult
+	Cases        int
+	ToolCases    int
+	NoToolCases  int
+	Top1         int
+	TopK         int
+	K            int
+	FalseRoutes  int
+	RightActions int
+	WrongActions int
+	Latencies    []time.Duration
+	Results      []CaseResult
+	Failures     []CaseResult
 }
 
 // Router is the subset of *router.Router the harness calls.
@@ -153,7 +157,7 @@ func Evaluate(ctx context.Context, engine Router, cases []Case, topK int) (Summa
 		summary.Results = append(summary.Results, outcome)
 		if test.ExpectedTool == "" {
 			summary.NoToolCases++
-			if result.Decision != router.DecisionNoTool {
+			if result.Decision != router.DecisionNoTool && test.ExpectedDecision != string(router.DecisionClarify) && len(test.Acceptable) == 0 {
 				summary.FalseRoutes++
 			}
 		} else {
@@ -165,11 +169,28 @@ func Evaluate(ctx context.Context, engine Router, cases []Case, topK int) (Summa
 				summary.TopK++
 			}
 		}
+		if result.Decision == router.DecisionSelected {
+			if isRightAction(test, outcome.TopTool) {
+				summary.RightActions++
+			} else {
+				summary.WrongActions++
+			}
+		}
 		if !outcome.Passed {
 			summary.Failures = append(summary.Failures, outcome)
 		}
 	}
 	return summary, nil
+}
+
+func isRightAction(test Case, topTool string) bool {
+	if topTool == "" {
+		return false
+	}
+	if test.ExpectedTool != "" && topTool == test.ExpectedTool {
+		return true
+	}
+	return slices.Contains(test.Acceptable, topTool)
 }
 
 func scoreCase(index int, test Case, result router.RouteResult) CaseResult {
@@ -196,6 +217,10 @@ func scoreCase(index int, test Case, result router.RouteResult) CaseResult {
 		}
 		if outcome.Rank != 1 {
 			reasons = append(reasons, "expected tool is not rank 1")
+		}
+	} else if len(test.Acceptable) > 0 || test.ExpectedDecision == string(router.DecisionClarify) {
+		if test.ExpectedDecision == "" && result.Decision == router.DecisionSelected && !slices.Contains(test.Acceptable, outcome.TopTool) {
+			reasons = append(reasons, "selected tool not in acceptable")
 		}
 	} else if result.Decision != router.DecisionNoTool {
 		reasons = append(reasons, "expected no_tool")
@@ -226,8 +251,9 @@ func (s Summary) FormatVerbose() string {
 
 func (s Summary) write(w io.Writer, verbose bool) {
 	fmt.Fprintf(w, "cases=%d tool_cases=%d no_tool_cases=%d\n", s.Cases, s.ToolCases, s.NoToolCases)
-	fmt.Fprintf(w, "top1=%.2f%% top%d=%.2f%% false_route=%.2f%% p50=%s p95=%s\n",
+	fmt.Fprintf(w, "top1=%.2f%% top%d=%.2f%% false_route=%.2f%% right_actions=%d wrong_actions=%d wrong_rate=%.2f%% p50=%s p95=%s\n",
 		percent(s.Top1, s.ToolCases), s.K, percent(s.TopK, s.ToolCases), percent(s.FalseRoutes, s.NoToolCases),
+		s.RightActions, s.WrongActions, percent(s.WrongActions, s.Cases),
 		percentile(s.Latencies, 0.50), percentile(s.Latencies, 0.95))
 	fmt.Fprintf(w, "failures=%d\n", len(s.Failures))
 	if verbose {

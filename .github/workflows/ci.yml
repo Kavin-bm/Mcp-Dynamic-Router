@@ -26,3 +26,5 @@ jobs:
         run: go run ./cmd/router-audit
       - name: Routing accuracy eval
         run: go run ./cmd/router-eval -strict
+      - name: Practice set wrong-action guard
+        run: go run ./cmd/router-eval -tools testdata/bench/tools.json -cases testdata/bench/practice.jsonl -max-wrong 9

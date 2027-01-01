@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 // Ollama is an optional stage-two selector. It only sees the domain shortlist,

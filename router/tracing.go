@@ -15,7 +15,7 @@ import (
 // A nil span means tracing is off for this request; helpers no-op.
 type traceSpan = trace.Span
 
-const tracerName = "github.com/kavinbm16/mcp-dynamic-router/router"
+const tracerName = "github.com/kavin-bm/mcp-dynamic-router/router"
 
 const (
 	spanRoute    = "router.route"

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 func main() {

@@ -1,17 +1,24 @@
-# MCP servers. Add [[servers]] blocks as needed.
-# The capability router indexes tools from descriptions — no keyword config required.
+# Copy this file to mcp.toml and list your own MCP servers.
+# As it stands it points at the mock servers: go run ./cmd/mock-servers
 
 [elicitation]
-enabled = true
+enabled = false
 auto_accept = false
 timeout = 30
 
 [[servers]]
 name = "weather-service"
-url = "http://192.168.0.139:23202/store/apps/weather/weather/v1/weatherservice/mcp"
 transport = "streamable-http"
+url = "http://127.0.0.1:8091/mcp"
 
 [[servers]]
-name = "wellness-service"
-url = "http://192.168.0.139:23002/store/apps/health/wellness/v1/wellnessservice/mcp"
+name = "calculator-service"
 transport = "streamable-http"
+url = "http://127.0.0.1:8092/mcp"
+
+# A server the router starts itself:
+# [[servers]]
+# name = "local-fetch"
+# transport = "stdio"
+# command = "uvx"
+# args = ["mcp-server-fetch"]

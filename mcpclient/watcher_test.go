@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 func TestConfigWatcherHotReload(t *testing.T) {
@@ -112,9 +112,7 @@ args = ["test"]
 
 	// Populate an active session mock
 	client.mu.Lock()
-	client.sessions["server-dummy"] = &session{
-		server: Server{Name: "server-dummy", Transport: "stdio", Command: "echo"},
-	}
+	client.sessions["server-dummy"] = &session{}
 	client.configPath = configPath
 	if info, err := os.Stat(configPath); err == nil {
 		client.lastModTime = info.ModTime()

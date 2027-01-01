@@ -20,13 +20,15 @@ import (
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
 
-	dynamicrouter "github.com/kavinbm16/mcp-dynamic-router"
-	"github.com/kavinbm16/mcp-dynamic-router/embedding"
-	"github.com/kavinbm16/mcp-dynamic-router/router"
-	"github.com/kavinbm16/mcp-dynamic-router/selector"
-	"github.com/kavinbm16/mcp-dynamic-router/streamrag"
-	"github.com/kavinbm16/mcp-dynamic-router/telemetry"
+	dynamicrouter "github.com/kavin-bm/mcp-dynamic-router"
+	"github.com/kavin-bm/mcp-dynamic-router/embedding"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/selector"
+	"github.com/kavin-bm/mcp-dynamic-router/streamrag"
+	"github.com/kavin-bm/mcp-dynamic-router/telemetry"
 )
+
+var version = "dev"
 
 type streamRequest struct {
 	SessionID  string  `json:"session_id"`
@@ -68,19 +70,6 @@ func (a *api) recordDecision(decision router.Decision) {
 	a.metricsMu.Unlock()
 }
 
-func withCORS(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 func newAPI(app *dynamicrouter.App) *api {
 	return &api{
 		app:       app,
@@ -97,39 +86,51 @@ func main() {
 	embeddingModel := flag.String("embedding-model", "", "optional Ollama embedding model")
 	selectorModel := flag.String("selector-model", "", "optional Ollama tool-selector model")
 	tracing := flag.Bool("tracing", false, "emit OpenTelemetry spans for each routing stage (off by default; also enabled by MCP_ROUTER_TRACING=1|true|yes|on)")
+	allowOrigin := flag.String("allow-origin", "", "comma-separated web origins whose pages may call the API, e.g. https://app.example.com (default: none)")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
-	options := dynamicrouter.Options{MCPConfigPath: *mcpConfig, RouterConfig: router.DefaultConfig()}
-	if *tracing || telemetry.Enabled() {
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
+	if err := run(*listen, *mcpConfig, *ollamaURL, *embeddingModel, *selectorModel, *allowOrigin, *tracing); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// run returns instead of exiting, so that its deferred calls stop the MCP servers.
+func run(listen, mcpConfig, ollamaURL, embeddingModel, selectorModel, allowOrigin string, tracing bool) error {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // closing the terminal, unless started with nohup
+		signals = append(signals, syscall.SIGHUP)
+	}
+	running, stopRunning := signal.NotifyContext(context.Background(), signals...)
+	defer stopRunning()
+
+	options := dynamicrouter.Options{MCPConfigPath: mcpConfig, RouterConfig: router.DefaultConfig()}
+	if tracing || telemetry.Enabled() {
 		options.RouterConfig.TracingEnabled = true
 		shutdownTracing, err := telemetry.Setup(context.Background())
 		if err != nil {
-			log.Fatalf("tracing: %v", err)
+			return fmt.Errorf("tracing: %w", err)
 		}
 		defer func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			if err := shutdownTracing(ctx); err != nil {
 				log.Printf("tracing shutdown: %v", err)
 			}
 		}()
 	}
-	if *embeddingModel != "" {
-		options.Embedder = &embedding.Ollama{BaseURL: *ollamaURL, Model: *embeddingModel}
+	if embeddingModel != "" {
+		options.Embedder = &embedding.Ollama{BaseURL: ollamaURL, Model: embeddingModel}
 	}
-	if *selectorModel != "" {
-		options.Reranker = &selector.Ollama{BaseURL: *ollamaURL, Model: *selectorModel}
+	if selectorModel != "" {
+		options.Reranker = &selector.Ollama{BaseURL: ollamaURL, Model: selectorModel}
 	}
 	app := dynamicrouter.New(options)
 	defer app.Close()
-
-	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 30*time.Second)
-	report, err := app.Start(startupCtx)
-	cancelStartup()
-	if err != nil {
-		log.Fatal(err)
-	}
-	log.Printf("MCP servers connected=%v failed=%v", report.Connected, report.Failed)
 
 	handler := newAPI(app)
 	handler.tracing = options.RouterConfig.TracingEnabled
@@ -142,30 +143,43 @@ func main() {
 	mux.HandleFunc("POST /v1/stream", handler.stream)
 	mux.HandleFunc("POST /v1/execute", handler.execute)
 
+	token := os.Getenv("ROUTERD_TOKEN")
+	guarded, err := guard(mux, listen, token, splitList(allowOrigin))
+	if err != nil {
+		return err // before any MCP server is started
+	}
+
+	// Start limits connecting and building the index itself.
+	report, err := app.Start(running)
+	if err != nil {
+		return err
+	}
+	log.Printf("MCP servers connected=%v failed=%v", report.Connected, report.Failed)
+
 	server := &http.Server{
-		Addr:              *listen,
-		Handler:           withCORS(mux),
+		Addr:              listen,
+		Handler:           guarded,
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 	go func() {
-		log.Printf("routerd listening on http://%s", *listen)
+		log.Printf("routerd listening on http://%s", listen)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Printf("HTTP server failed: %v", err)
 		}
 	}()
 
-	stop := make(chan os.Signal, 1)
-	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
-	<-stop
-	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	<-running.Done()
+	// Calls that are still running after this get cancelled by app.Close.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), time.Second)
 	defer cancelShutdown()
 	handler.close()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		log.Printf("HTTP shutdown: %v", err)
 	}
+	return nil
 }
 
 func (a *api) health(response http.ResponseWriter, _ *http.Request) {
@@ -346,6 +360,8 @@ func (a *api) execute(response http.ResponseWriter, request *http.Request) {
 		return
 	}
 
+	// A tool may take longer than the server's WriteTimeout.
+	_ = http.NewResponseController(response).SetWriteDeadline(time.Time{})
 	result, err := a.app.Call(request.Context(), tool, input.Arguments)
 	if err != nil {
 		writeError(response, http.StatusInternalServerError, err)
@@ -354,7 +370,7 @@ func (a *api) execute(response http.ResponseWriter, request *http.Request) {
 	writeJSON(response, http.StatusOK, result)
 }
 
-const routerdTracer = "github.com/kavinbm16/mcp-dynamic-router/cmd/routerd"
+const routerdTracer = "github.com/kavin-bm/mcp-dynamic-router/cmd/routerd"
 
 func (a *api) startHTTPSpan(request *http.Request, name string) (context.Context, trace.Span) {
 	if !a.tracing {

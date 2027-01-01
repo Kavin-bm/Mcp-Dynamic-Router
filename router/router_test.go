@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -233,10 +234,8 @@ func TestRouterRouteCaching(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Modify the registry and invalidate compilation index,
-	// verifying that we get the cached result.
-	router.registry.RemoveServer("weather")
-	router.index = nil // Invalidate to force crash if cache misses
+	// Empty the index without changing its version: a cache miss would find no tool.
+	router.index = &compiledIndex{version: router.index.version, toolLexical: newLexicalIndex(nil), domainLexical: newLexicalIndex(nil)}
 
 	res2, err := router.Route(context.Background(), RouteRequest{Utterance: "get weather forecast"})
 	if err != nil {
@@ -248,12 +247,62 @@ func TestRouterRouteCaching(t *testing.T) {
 	}
 }
 
+func TestRemovedToolIsNotRoutedFromTheCache(t *testing.T) {
+	ctx := context.Background()
+	registry := NewRegistry()
+	for server, tool := range map[string]Tool{"weather": weatherTool(), "music": {Name: "play_music", Description: "Play music on a speaker"}} {
+		if err := registry.ReplaceServer(server, []Tool{tool}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	router := New(registry, nil, DefaultConfig())
+	route := func() RouteResult {
+		t.Helper()
+		if err := router.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		result, err := router.Route(ctx, RouteRequest{Utterance: "get weather forecast"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if got := route(); got.Decision != DecisionSelected || got.Candidates[0].Tool.Server != "weather" {
+		t.Fatalf("setup: %+v", got)
+	}
+	registry.RemoveServer("weather")
+	for _, candidate := range route().Candidates {
+		if candidate.Tool.Server == "weather" {
+			t.Fatalf("routed to a removed tool: %s", candidate.Tool.ID)
+		}
+	}
+	registry.RemoveServer("music")
+	if got := route(); got.Decision != DecisionNoTool || len(got.Candidates) != 0 {
+		t.Fatalf("no tools are left, got %+v", got)
+	}
+}
+
 func weatherTool() Tool {
 	return Tool{ID: "weather.get_forecast", Server: "weather", Domain: "weather", Name: "get_forecast", Description: structured("weather", "Get the current weather and short-term forecast for a location", "the user asks about temperature, rain, or forecast", "location is a city; units is metric or imperial", "Does not provide historical climate data", "Will I need an umbrella in Bengaluru today?"), InputSchema: json.RawMessage(`{"type":"object","properties":{"location":{"type":"string","description":"City or place name"},"units":{"type":"string","description":"Unit system","enum":["metric","imperial"]}},"required":["location"],"additionalProperties":false}`), ReadOnly: true}
 }
 
 func structured(domain, purpose, invoke, parameters, limitations, example string) string {
 	return "Domain: " + domain + "\nPurpose: " + purpose + ".\nInvoke when: Call this tool when " + invoke + ".\nParameters: " + parameters + ".\nLimitations: " + limitations + ".\nExample: User: " + example + " Arguments: {}"
+}
+
+func TestTokenizeIgnoresTrailingPunctuation(t *testing.T) {
+	cases := map[string][]string{
+		"Show my calendar.":        {"show", "calendar"},
+		"Turn off the lights...":   {"turn", "off", "light"},
+		"well- lit":                {"well", "lit"},
+		"main.go, c++ and v1.2.":   {"main.go", "c++", "v1.2"},
+		"text-to-speech set_timer": {"text-to-speech", "set_timer"},
+	}
+	for text, want := range cases {
+		if got := tokenize(text); !reflect.DeepEqual(got, want) {
+			t.Errorf("tokenize(%q) = %q, want %q", text, got, want)
+		}
+	}
 }
 
 func TestStemmingTokenization(t *testing.T) {

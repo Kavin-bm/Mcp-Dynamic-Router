@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 func TestOllamaRerank(t *testing.T) {

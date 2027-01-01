@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kavinbm16/mcp-dynamic-router/router"
+	"github.com/kavin-bm/mcp-dynamic-router/router"
 )
 
 // Event is one ASR update. Final=false means the user may still be speaking.
